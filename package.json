@@ -1,0 +1,22 @@
+{
+  "name": "stock-manager",
+  "version": "0.1.0",
+  "description": "Mobile-first stock manager: photograph items, scan barcodes, or enter details manually.",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server.js",
+    "dev": "node --disable-warning=ExperimentalWarning --watch server.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/api.test.js"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "license": "UNLICENSED",
+  "private": true,
+  "dependencies": {
+    "@zxing/library": "^0.21.3",
+    "express": "^4.22.3",
+    "multer": "^2.5.0"
+  }
+}

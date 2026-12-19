@@ -1,0 +1,413 @@
+// Stock Manager front end (no build step).
+const $ = (s) => document.querySelector(s);
+
+// ---------- helpers ----------
+async function api(url, opts) {
+  let res;
+  try {
+    res = await fetch(url, opts);
+  } catch {
+    throw new Error('Cannot reach the server. Check your connection.');
+  }
+  const data = res.status === 204 ? null : await res.json().catch(() => null);
+  if (!res.ok) {
+    const err = new Error(data?.error || `Request failed (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+let toastTimer;
+function toast(msg) {
+  const el = $('#toast');
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (el.hidden = true), 2600);
+}
+
+const showError = (el, msg) => { el.textContent = msg; el.hidden = !msg; };
+const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+
+function openSheet(el) { el.hidden = false; el.scrollTop = 0; document.body.style.overflow = 'hidden'; }
+function closeSheet(el) {
+  el.hidden = true;
+  if (document.querySelectorAll('.sheet:not([hidden])').length === 0) document.body.style.overflow = '';
+}
+
+/** Downscale phone photos (often 8-12 MP) before upload: faster on mobile data. */
+async function shrinkImage(file, maxSide = 1600, quality = 0.85) {
+  try {
+    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(bmp.width * scale);
+    canvas.height = Math.round(bmp.height * scale);
+    canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    bmp.close?.();
+    const blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', quality));
+    return blob || file;
+  } catch {
+    return file; // e.g. browser can't decode HEIC: let the server take the original
+  }
+}
+
+// ---------- barcode scanning ----------
+const FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'code_93', 'itf', 'qr_code', 'codabar'];
+let nativeDetector = null;
+async function getNativeDetector() {
+  if (nativeDetector !== null) return nativeDetector;
+  nativeDetector = false;
+  if ('BarcodeDetector' in window) {
+    try {
+      const supported = await BarcodeDetector.getSupportedFormats();
+      const formats = FORMATS.filter((f) => supported.includes(f));
+      if (formats.length) nativeDetector = new BarcodeDetector({ formats });
+    } catch { /* fall back to ZXing */ }
+  }
+  return nativeDetector;
+}
+
+/** Decode a barcode from a still image (File/Blob). Returns the text or null. */
+async function decodeImage(blob) {
+  const native = await getNativeDetector();
+  if (native) {
+    try {
+      const bmp = await createImageBitmap(blob);
+      const codes = await native.detect(bmp);
+      bmp.close?.();
+      if (codes[0]?.rawValue) return codes[0].rawValue;
+    } catch { /* try ZXing */ }
+  }
+  if (window.ZXing) {
+    const url = URL.createObjectURL(blob);
+    try {
+      const reader = new ZXing.BrowserMultiFormatReader();
+      const result = await reader.decodeFromImageUrl(url);
+      return result.getText();
+    } catch {
+      return null;
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+  return null;
+}
+
+const scan = { stream: null, timer: null, reader: null, onCode: null };
+
+async function startScanner(onCode) {
+  scan.onCode = onCode;
+  showError($('#scanStatus'), '');
+  $('#scanStatus').textContent = 'Starting camera…';
+  $('#manualCode').value = '';
+  openSheet($('#scanSheet'));
+
+  if (!navigator.mediaDevices?.getUserMedia) {
+    // Live camera needs HTTPS. Offer photo capture instead.
+    $('#scanStatus').textContent = 'Live scanning needs HTTPS. Take a photo of the barcode instead.';
+    $('#scanFileLabel').hidden = false;
+    $('#scanSheet').querySelector('.video-wrap').hidden = true;
+    return;
+  }
+  $('#scanSheet').querySelector('.video-wrap').hidden = false;
+  const video = $('#scanVideo');
+  try {
+    scan.stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } }, audio: false,
+    });
+  } catch (e) {
+    $('#scanStatus').textContent =
+      e.name === 'NotAllowedError' ? 'Camera permission denied. Allow it in your browser settings, or use a photo.'
+        : 'Could not start the camera. Use a photo or type the code.';
+    $('#scanFileLabel').hidden = false;
+    return;
+  }
+  video.srcObject = scan.stream;
+  await video.play().catch(() => {});
+  $('#scanStatus').textContent = 'Point the camera at a barcode';
+  $('#scanFileLabel').hidden = false;
+
+  const native = await getNativeDetector();
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  scan.reader = !native && window.ZXing ? new ZXing.BrowserMultiFormatReader() : null;
+
+  scan.timer = setInterval(async () => {
+    if (video.readyState < 2) return;
+    try {
+      let text = null;
+      if (native) {
+        text = (await native.detect(video))[0]?.rawValue ?? null;
+      } else if (scan.reader) {
+        canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+        ctx.drawImage(video, 0, 0);
+        const bitmap = new ZXing.BinaryBitmap(
+          new ZXing.HybridBinarizer(new ZXing.HTMLCanvasElementLuminanceSource(canvas)));
+        text = scan.reader.decodeBitmap(bitmap).getText();
+      }
+      if (text) finishScan(text);
+    } catch { /* no barcode in this frame */ }
+  }, 250);
+}
+
+function stopScanner() {
+  clearInterval(scan.timer);
+  scan.timer = null;
+  scan.stream?.getTracks().forEach((t) => t.stop());
+  scan.stream = null;
+  $('#scanVideo').srcObject = null;
+  scan.reader?.reset?.();
+  scan.reader = null;
+  $('#scanFileLabel').hidden = true;
+  closeSheet($('#scanSheet'));
+}
+
+function finishScan(code) {
+  const cb = scan.onCode;
+  navigator.vibrate?.(60);
+  stopScanner();
+  cb?.(String(code).trim());
+}
+
+$('#scanClose').addEventListener('click', stopScanner);
+$('#scanFile').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  $('#scanStatus').textContent = 'Reading barcode…';
+  const code = await decodeImage(file);
+  if (code) finishScan(code);
+  else $('#scanStatus').textContent = 'No barcode found. Try again, closer and in better light.';
+});
+$('#manualCodeGo').addEventListener('click', () => {
+  const code = $('#manualCode').value.trim();
+  if (code) finishScan(code);
+});
+
+// ---------- list ----------
+const state = { items: [], current: null, editing: null, photoBlob: null };
+
+const qtyClass = (q) => (q === 0 ? 'out' : q <= 3 ? 'low' : '');
+const meta = (i) => [i.category, i.size, i.color].filter(Boolean).join(' · ') || 'No details';
+
+function el(tag, props = {}, ...kids) {
+  const n = Object.assign(document.createElement(tag), props);
+  n.append(...kids);
+  return n;
+}
+
+function renderList() {
+  const list = $('#list');
+  list.replaceChildren();
+  for (const item of state.items) {
+    const thumb = el('div', { className: 'thumb' }, item.photo_url ? '' : '👕');
+    if (item.photo_url) thumb.style.backgroundImage = `url("${item.photo_url}")`;
+    const card = el('button', { className: 'card', type: 'button' },
+      thumb,
+      el('div', { className: 'info' }, el('div', { className: 'name', textContent: item.name }),
+        el('div', { className: 'muted', textContent: meta(item) })),
+      el('span', { className: `badge ${qtyClass(item.quantity)}`, textContent: String(item.quantity) }));
+    card.addEventListener('click', () => openDetail(item.id));
+    list.append(el('li', {}, card));
+  }
+  const total = state.items.reduce((n, i) => n + i.quantity, 0);
+  $('#summary').textContent = state.items.length
+    ? `${state.items.length} item${state.items.length === 1 ? '' : 's'} · ${total} unit${total === 1 ? '' : 's'} in stock` : '';
+  $('#empty').hidden = state.items.length > 0 || !!$('#search').value || !!$('#categoryFilter').value;
+}
+
+async function loadItems() {
+  const p = new URLSearchParams();
+  if ($('#search').value.trim()) p.set('q', $('#search').value.trim());
+  if ($('#categoryFilter').value) p.set('category', $('#categoryFilter').value);
+  try {
+    state.items = await api(`/api/items?${p}`);
+    renderList();
+  } catch (e) { toast(e.message); }
+}
+
+async function loadCategories() {
+  try {
+    const cats = await api('/api/categories');
+    const sel = $('#categoryFilter'), keep = sel.value;
+    sel.replaceChildren(el('option', { value: '', textContent: 'All' }),
+      ...cats.map((c) => el('option', { value: c, textContent: c })));
+    sel.value = cats.includes(keep) ? keep : '';
+    $('#categoryList').replaceChildren(...cats.map((c) => el('option', { value: c })));
+  } catch { /* non-critical */ }
+}
+
+const refresh = () => Promise.all([loadItems(), loadCategories()]);
+$('#search').addEventListener('input', debounce(loadItems, 250));
+$('#categoryFilter').addEventListener('change', loadItems);
+
+// ---------- add / edit form ----------
+function setPhotoPreview(src) {
+  const img = $('#photoPreview');
+  if (src) { img.src = src; img.hidden = false; } else { img.removeAttribute('src'); img.hidden = true; }
+}
+
+function openForm(item = null, prefill = {}) {
+  state.editing = item;
+  state.photoBlob = null;
+  $('#form').reset();
+  showError($('#formError'), '');
+  $('#barcodeNotice').hidden = true;
+  $('#formTitle').textContent = item ? 'Edit item' : 'New item';
+  // Quantity is changed through stock adjustments once an item exists, so history stays accurate.
+  $('#qtyField').hidden = !!item;
+  const v = { name: '', category: '', size: '', color: '', sku: '', barcode: '', notes: '', quantity: 1, ...(item ?? {}), ...prefill };
+  for (const k of ['name', 'category', 'size', 'color', 'sku', 'barcode', 'notes', 'quantity']) $('#' + k).value = v[k] ?? '';
+  setPhotoPreview(item?.photo_url ?? null);
+  openSheet($('#formSheet'));
+}
+
+async function onPhotoChosen(e) {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  state.photoBlob = await shrinkImage(file);
+  setPhotoPreview(URL.createObjectURL(state.photoBlob));
+  // If the photo shows a barcode and the field is empty, fill it in automatically.
+  if (!$('#barcode').value.trim()) {
+    const code = await decodeImage(file);
+    if (code) { $('#barcode').value = code; toast('Barcode detected from photo'); checkBarcode(); }
+  }
+}
+$('#photoCamera').addEventListener('change', onPhotoChosen);
+$('#photoPick').addEventListener('change', onPhotoChosen);
+
+async function checkBarcode() {
+  const code = $('#barcode').value.trim();
+  const notice = $('#barcodeNotice');
+  notice.hidden = true;
+  if (!code) return;
+  try {
+    const found = await api(`/api/items/barcode/${encodeURIComponent(code)}`);
+    if (state.editing?.id === found.id) return;
+    notice.replaceChildren(`This barcode is already used by "${found.name}". `,
+      el('button', { type: 'button', textContent: 'Open it' }));
+    notice.querySelector('button').addEventListener('click', () => { closeSheet($('#formSheet')); openDetail(found.id); });
+    notice.hidden = false;
+  } catch { /* 404 = barcode is free */ }
+}
+$('#barcode').addEventListener('change', checkBarcode);
+
+$('#formScanBtn').addEventListener('click', () =>
+  startScanner((code) => { $('#barcode').value = code; checkBarcode(); }));
+
+$('#form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const name = $('#name').value.trim();
+  if (!name) { showError($('#formError'), 'Please enter a name.'); $('#name').focus(); return; }
+
+  const fd = new FormData();
+  for (const k of ['name', 'category', 'size', 'color', 'sku', 'barcode', 'notes']) fd.append(k, $('#' + k).value.trim());
+  if (!state.editing) fd.append('quantity', $('#quantity').value || '0');
+  if (state.photoBlob) fd.append('photo', state.photoBlob, 'photo.jpg');
+
+  const btn = $('#saveBtn');
+  btn.disabled = true;
+  showError($('#formError'), '');
+  try {
+    if (state.editing) {
+      const updated = await api(`/api/items/${state.editing.id}`, { method: 'PATCH', body: fd });
+      closeSheet($('#formSheet'));
+      toast('Saved');
+      await refresh();
+      if (!$('#detailSheet').hidden) renderDetail(await api(`/api/items/${updated.id}`));
+    } else {
+      await api('/api/items', { method: 'POST', body: fd });
+      closeSheet($('#formSheet'));
+      toast('Item added');
+      await refresh();
+    }
+  } catch (err) {
+    showError($('#formError'), err.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.querySelectorAll('[data-close]').forEach((b) =>
+  b.addEventListener('click', () => closeSheet(b.closest('.sheet'))));
+
+$('#addBtn').addEventListener('click', () => openForm());
+
+// ---------- detail ----------
+function renderDetail(item) {
+  state.current = item;
+  $('#detailName').textContent = item.name;
+  $('#detailMeta').textContent = [meta(item), item.sku && `SKU ${item.sku}`, item.barcode && `Barcode ${item.barcode}`]
+    .filter(Boolean).join(' · ');
+  $('#detailQty').textContent = item.quantity;
+  const img = $('#detailPhoto');
+  img.hidden = !item.photo_url;
+  if (item.photo_url) img.src = item.photo_url;
+  $('#detailNoPhoto').hidden = !!item.photo_url;
+  $('#history').replaceChildren(...(item.movements ?? []).map((m) =>
+    el('li', {},
+      el('span', { textContent: m.reason || (m.delta > 0 ? 'Stock added' : 'Stock removed') }),
+      el('span', {},
+        el('span', { className: m.delta > 0 ? 'plus' : 'minus', textContent: (m.delta > 0 ? '+' : '') + m.delta }),
+        ' ', el('span', { className: 'muted', textContent: new Date(m.created_at).toLocaleString() })))));
+}
+
+async function openDetail(id) {
+  showError($('#detailError'), '');
+  $('#adjustAmount').value = ''; $('#adjustReason').value = '';
+  try {
+    renderDetail(await api(`/api/items/${id}`));
+    openSheet($('#detailSheet'));
+  } catch (e) { toast(e.message); }
+}
+
+async function adjust(delta, reason = '') {
+  showError($('#detailError'), '');
+  try {
+    await api(`/api/items/${state.current.id}/adjust`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ delta, reason }),
+    });
+    renderDetail(await api(`/api/items/${state.current.id}`));
+    loadItems();
+  } catch (e) { showError($('#detailError'), e.message); }
+}
+
+$('#plusBtn').addEventListener('click', () => adjust(1));
+$('#minusBtn').addEventListener('click', () => adjust(-1));
+$('#applyAdjust').addEventListener('click', async () => {
+  const n = Number($('#adjustAmount').value);
+  if (!Number.isInteger(n) || n === 0) { showError($('#detailError'), 'Enter a whole number like 5 or -2.'); return; }
+  await adjust(n, $('#adjustReason').value.trim());
+  $('#adjustAmount').value = ''; $('#adjustReason').value = '';
+});
+$('#editBtn').addEventListener('click', () => openForm(state.current));
+$('#deleteBtn').addEventListener('click', async () => {
+  if (!confirm(`Delete "${state.current.name}"? This cannot be undone.`)) return;
+  try {
+    await api(`/api/items/${state.current.id}`, { method: 'DELETE' });
+    closeSheet($('#detailSheet'));
+    toast('Item deleted');
+    refresh();
+  } catch (e) { showError($('#detailError'), e.message); }
+});
+
+// ---------- top-level scan: find an item by barcode, or start a new one ----------
+$('#scanBtn').addEventListener('click', () =>
+  startScanner(async (code) => {
+    try {
+      const item = await api(`/api/items/barcode/${encodeURIComponent(code)}`);
+      openDetail(item.id);
+    } catch (e) {
+      if (e.status === 404) {
+        toast('New barcode: add the item details');
+        openForm(null, { barcode: code });
+      } else toast(e.message);
+    }
+  }));
+
+// ---------- boot ----------
+refresh();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111827">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>Stock Manager</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1>Stock</h1>
+    <button id="scanBtn" class="btn ghost" type="button" aria-label="Scan barcode">▥ Scan</button>
+  </header>
+
+  <main>
+    <div class="search">
+      <input id="search" type="search" placeholder="Search name, SKU, barcode…" autocomplete="off">
+      <select id="categoryFilter" aria-label="Filter by category"><option value="">All</option></select>
+    </div>
+    <p id="summary" class="muted"></p>
+    <ul id="list" class="list"></ul>
+    <div id="empty" class="empty" hidden>
+      <p>No items yet.</p>
+      <p class="muted">Tap <strong>+</strong> to photograph your first item.</p>
+    </div>
+  </main>
+
+  <button id="addBtn" class="fab" type="button" aria-label="Add item">+</button>
+
+  <!-- Add / edit form -->
+  <section id="formSheet" class="sheet" hidden aria-modal="true" role="dialog" aria-labelledby="formTitle">
+    <form id="form" class="sheet-body" novalidate>
+      <div class="sheet-head">
+        <button type="button" class="btn ghost" data-close>Cancel</button>
+        <h2 id="formTitle">New item</h2>
+        <button type="submit" class="btn primary" id="saveBtn">Save</button>
+      </div>
+
+      <div class="photo-box">
+        <img id="photoPreview" alt="" hidden>
+        <div id="photoPlaceholder" class="photo-placeholder">No photo yet</div>
+      </div>
+      <div class="row">
+        <!-- capture=environment opens the rear camera directly on phones -->
+        <label class="btn primary grow">📷 Take photo
+          <input id="photoCamera" type="file" accept="image/*" capture="environment" hidden>
+        </label>
+        <label class="btn grow">🖼 Choose
+          <input id="photoPick" type="file" accept="image/*" hidden>
+        </label>
+      </div>
+
+      <label class="field">Barcode
+        <div class="row">
+          <input id="barcode" name="barcode" inputmode="numeric" autocomplete="off" placeholder="Scan or type (optional)">
+          <button type="button" class="btn" id="formScanBtn">▥ Scan</button>
+        </div>
+      </label>
+      <p id="barcodeNotice" class="notice" hidden></p>
+
+      <label class="field">Name *
+        <input id="name" name="name" required maxlength="200" placeholder="e.g. Classic hoodie" autocomplete="off">
+      </label>
+      <label class="field">Category / type
+        <input id="category" name="category" list="categoryList" maxlength="80" placeholder="Hoodie, T-shirt…" autocomplete="off">
+        <datalist id="categoryList"></datalist>
+      </label>
+      <div class="row">
+        <label class="field grow">Size <input id="size" name="size" maxlength="40" placeholder="M"></label>
+        <label class="field grow">Color <input id="color" name="color" maxlength="40" placeholder="Black"></label>
+      </div>
+      <div class="row">
+        <label class="field grow">SKU <input id="sku" name="sku" maxlength="80"></label>
+        <label class="field grow" id="qtyField">Quantity
+          <input id="quantity" name="quantity" type="number" inputmode="numeric" min="0" step="1" value="1">
+        </label>
+      </div>
+      <label class="field">Notes
+        <textarea id="notes" name="notes" rows="2" maxlength="2000"></textarea>
+      </label>
+      <p id="formError" class="error" role="alert" hidden></p>
+    </form>
+  </section>
+
+  <!-- Item detail -->
+  <section id="detailSheet" class="sheet" hidden aria-modal="true" role="dialog" aria-labelledby="detailTitle">
+    <div class="sheet-body">
+      <div class="sheet-head">
+        <button type="button" class="btn ghost" data-close>Back</button>
+        <h2 id="detailTitle">Item</h2>
+        <button type="button" class="btn ghost" id="editBtn">Edit</button>
+      </div>
+      <div class="photo-box"><img id="detailPhoto" alt="" hidden><div id="detailNoPhoto" class="photo-placeholder">No photo</div></div>
+      <h3 id="detailName"></h3>
+      <p id="detailMeta" class="muted"></p>
+
+      <div class="stepper">
+        <button type="button" class="btn big" id="minusBtn" aria-label="Remove one">−</button>
+        <div class="qty"><span id="detailQty">0</span><small>in stock</small></div>
+        <button type="button" class="btn big primary" id="plusBtn" aria-label="Add one">+</button>
+      </div>
+      <div class="row">
+        <input id="adjustAmount" type="number" inputmode="numeric" step="1" placeholder="± amount" aria-label="Amount to add or remove">
+        <input id="adjustReason" placeholder="Reason (optional)" maxlength="200">
+        <button type="button" class="btn" id="applyAdjust">Apply</button>
+      </div>
+      <p id="detailError" class="error" role="alert" hidden></p>
+
+      <h4>History</h4>
+      <ul id="history" class="history"></ul>
+      <button type="button" class="btn danger" id="deleteBtn">Delete item</button>
+    </div>
+  </section>
+
+  <!-- Barcode scanner -->
+  <section id="scanSheet" class="sheet dark" hidden aria-modal="true" role="dialog" aria-label="Scan barcode">
+    <div class="sheet-body">
+      <div class="sheet-head">
+        <button type="button" class="btn ghost" id="scanClose">Close</button>
+        <h2>Scan barcode</h2>
+        <span></span>
+      </div>
+      <div class="video-wrap">
+        <video id="scanVideo" playsinline muted></video>
+        <div class="reticle"></div>
+      </div>
+      <p id="scanStatus" class="muted center">Point the camera at a barcode</p>
+      <label class="btn block" id="scanFileLabel" hidden>📷 Take a photo of the barcode instead
+        <input id="scanFile" type="file" accept="image/*" capture="environment" hidden>
+      </label>
+      <div class="row">
+        <input id="manualCode" inputmode="numeric" placeholder="…or type the barcode" autocomplete="off">
+        <button type="button" class="btn" id="manualCodeGo">Use</button>
+      </div>
+    </div>
+  </section>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script src="/vendor/zxing/index.min.js"></script>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>
