@@ -1,0 +1,153 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { DatabaseSync } from 'node:sqlite';
+import { startApp, seedItem, PNG } from './helpers.js';
+import { openDb } from '../src/db.js';
+
+let t, staff;
+before(async () => { t = await startApp(); staff = await t.login('staff'); });
+after(() => t.stop());
+
+const form = (fields, photo) => {
+  const fd = new FormData();
+  for (const [k, v] of Object.entries(fields)) fd.append(k, v);
+  if (photo) fd.append('photo', new Blob([photo.data], { type: photo.type }), 'p' + (photo.ext ?? '.png'));
+  return fd;
+};
+const uploadsDir = () => path.join(t.ctx.db.prepare('PRAGMA database_list').get().file, '..', 'uploads');
+
+test('creates a manual item without photo or barcode, and it gets a product', async () => {
+  const r = await staff.raw('POST', '/api/items', form({ name: ' Classic hoodie ', category: 'Hoodie', size: 'M', color: 'Black', quantity: '5' }));
+  assert.equal(r.status, 201);
+  assert.equal(r.data.name, 'Classic hoodie');
+  assert.equal(r.data.quantity, 5);
+  assert.equal(r.data.barcode, null);
+  assert.ok(r.data.product_id);
+});
+
+test('two manual items with no barcode can coexist', async () => {
+  for (const name of ['Tee A', 'Tee B']) assert.equal((await staff.raw('POST', '/api/items', form({ name, barcode: '' }))).status, 201);
+});
+
+test('photo upload is served back; non-images are refused and cleaned up', async () => {
+  const ok = await staff.raw('POST', '/api/items', form({ name: 'Photo tee' }, { data: PNG, type: 'image/png' }));
+  assert.equal(ok.status, 201);
+  const img = await fetch(t.base + ok.data.photo_url);
+  assert.equal(img.status, 200);
+  assert.equal(img.headers.get('content-type'), 'image/png');
+
+  const before = fs.readdirSync(uploadsDir()).length;
+  const bad = await staff.raw('POST', '/api/items', form({ name: 'Bad' }, { data: Buffer.from('<script>'), type: 'text/html', ext: '.html' }));
+  assert.equal(bad.status, 415);
+  const invalid = await staff.raw('POST', '/api/items', form({ name: '  ' }, { data: PNG, type: 'image/png' }));
+  assert.equal(invalid.status, 400);
+  assert.equal(fs.readdirSync(uploadsDir()).length, before, 'failed uploads leave no files behind');
+});
+
+test('validates quantity', async () => {
+  for (const q of ['-3', '1.5', 'abc']) assert.equal((await staff.raw('POST', '/api/items', form({ name: 'X', quantity: q }))).status, 400, q);
+});
+
+test('barcode lookup works and duplicate barcodes are rejected', async () => {
+  const a = await staff.raw('POST', '/api/items', form({ name: 'Scanned', barcode: '5012345678900', quantity: '1' }));
+  assert.equal(a.status, 201);
+  assert.equal((await staff.get('/api/items/barcode/5012345678900')).data.id, a.data.id);
+  assert.equal((await staff.get('/api/items/barcode/0000000000000')).status, 404);
+  assert.equal((await staff.raw('POST', '/api/items', form({ name: 'Dup', barcode: '5012345678900' }))).status, 409);
+});
+
+test('stock adjustments are recorded and cannot go negative', async () => {
+  const item = await seedItem(staff, { name: 'Adj', quantity: 2 });
+  assert.equal((await staff.post(`/api/items/${item.id}/adjust`, { delta: 3, reason: 'Delivery' })).data.quantity, 5);
+  assert.equal((await staff.post(`/api/items/${item.id}/adjust`, { delta: -6 })).status, 409);
+  assert.equal((await staff.post(`/api/items/${item.id}/adjust`, { delta: 0 })).status, 400);
+  const d = (await staff.get(`/api/items/${item.id}`)).data;
+  assert.deepEqual(d.movements.map((m) => m.delta), [3, 2]);
+});
+
+test('prices are stored per currency in minor units and returned in major units', async () => {
+  const item = await seedItem(staff, { name: 'Priced', prices: { NPR: 1499.5, USD: 12 } });
+  assert.deepEqual(item.prices, { NPR: 1499.5, USD: 12 });
+  const row = t.db.prepare("SELECT amount FROM item_prices WHERE item_id = ? AND currency = 'NPR'").get(item.id);
+  assert.equal(row.amount, 149950);
+  const upd = await staff.put(`/api/items/${item.id}/prices`, { prices: { NPR: 1600, USD: null } });
+  assert.deepEqual(upd.data.prices, { NPR: 1600 });
+  assert.equal((await staff.put(`/api/items/${item.id}/prices`, { prices: { EUR: 5 } })).status, 400);
+  assert.equal((await staff.put(`/api/items/${item.id}/prices`, { prices: { NPR: -5 } })).status, 400);
+});
+
+test('PATCH edits fields, ignores quantity and replaces the photo file', async () => {
+  const c = (await staff.raw('POST', '/api/items', form({ name: 'Edit me', quantity: '4' }, { data: PNG, type: 'image/png' }))).data;
+  const old = path.join(uploadsDir(), path.basename(c.photo_url));
+  assert.ok(fs.existsSync(old));
+  const r = await staff.raw('PATCH', `/api/items/${c.id}`, form({ name: 'Edited', color: 'Red', quantity: '999' }, { data: PNG, type: 'image/png' }));
+  assert.equal(r.status, 200);
+  assert.equal(r.data.name, 'Edited');
+  assert.equal(r.data.quantity, 4);
+  assert.ok(!fs.existsSync(old), 'old photo removed');
+});
+
+test('search treats LIKE wildcards literally; category filter is case-insensitive', async () => {
+  await staff.raw('POST', '/api/items', form({ name: '100% cotton cap', category: 'Cap' }));
+  assert.ok((await staff.get('/api/items?q=' + encodeURIComponent('100%'))).data.some((i) => i.name === '100% cotton cap'));
+  assert.ok((await staff.get('/api/items?q=%25')).data.every((i) => i.name.includes('%')));
+  assert.ok((await staff.get('/api/items?category=cap')).data.every((i) => i.category === 'Cap'));
+});
+
+test('delete removes the item and its photo', async () => {
+  const it = (await staff.raw('POST', '/api/items', form({ name: 'Gone' }, { data: PNG, type: 'image/png' }))).data;
+  const file = path.join(uploadsDir(), path.basename(it.photo_url));
+  assert.equal((await staff.del(`/api/items/${it.id}`)).status, 204);
+  assert.equal((await staff.get(`/api/items/${it.id}`)).status, 404);
+  assert.ok(!fs.existsSync(file));
+});
+
+test('products group variants; storefront shows only active, priced, in-currency variants and hides exact stock', async () => {
+  const hoodie = await seedItem(staff, { name: 'Storefront hoodie', size: 'S', quantity: 50, prices: { NPR: 2000 } });
+  await seedItem(staff, { name: 'Storefront hoodie', size: 'L', quantity: 0, prices: { NPR: 2100 }, extra: { product_id: String(hoodie.product_id) } });
+  await seedItem(staff, { name: 'Storefront hoodie', size: 'XL', quantity: 5, prices: { USD: 20 }, extra: { product_id: String(hoodie.product_id) } });
+  await seedItem(staff, { name: 'Hidden tee', prices: { NPR: 500 }, extra: { active: 'false' } });
+  await seedItem(staff, { name: 'Unpriced tee', prices: {} });
+
+  const npr = (await t.anon().get('/api/shop/products?currency=NPR')).data.products;
+  const p = npr.find((x) => x.name === 'Storefront hoodie');
+  assert.deepEqual(p.variants.map((v) => v.label), ['S / Black', 'L / Black']);
+  assert.equal(p.variants[0].max_qty, 20, 'stock is capped, not exact');
+  assert.equal(p.variants[1].in_stock, false);
+  assert.equal(JSON.stringify(npr).includes('"quantity"'), false);
+  assert.ok(!npr.some((x) => x.name === 'Hidden tee' || x.name === 'Unpriced tee'));
+  const usd = (await t.anon().get('/api/shop/products?currency=USD')).data.products;
+  assert.deepEqual(usd.find((x) => x.name === 'Storefront hoodie').variants.map((v) => v.size), ['XL']);
+
+  await staff.patch(`/api/products/${hoodie.product_id}`, { active: false });
+  assert.ok(!(await t.anon().get('/api/shop/products')).data.products.some((x) => x.name === 'Storefront hoodie'));
+});
+
+test('upgrading a database from the original single-table version keeps every item', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stock-migrate-'));
+  const old = new DatabaseSync(path.join(dir, 'stock.db'));
+  old.exec(`CREATE TABLE items (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, category TEXT NOT NULL DEFAULT '', sku TEXT NOT NULL DEFAULT '',
+    barcode TEXT, size TEXT NOT NULL DEFAULT '', color TEXT NOT NULL DEFAULT '', quantity INTEGER NOT NULL DEFAULT 0, notes TEXT NOT NULL DEFAULT '', photo TEXT,
+    created_at TEXT NOT NULL DEFAULT 'x', updated_at TEXT NOT NULL DEFAULT 'x');
+    CREATE TABLE stock_movements (id INTEGER PRIMARY KEY AUTOINCREMENT, item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    delta INTEGER NOT NULL, reason TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT 'x');
+    INSERT INTO items (name, category, quantity, barcode) VALUES ('Old hoodie', 'Hoodie', 7, '123'), ('Old tee', 'T-shirt', 2, NULL);
+    INSERT INTO stock_movements (item_id, delta, reason) VALUES (1, 7, 'Initial stock');`);
+  old.close();
+  const db = openDb(dir);
+  const items = db.prepare('SELECT i.name, i.quantity, i.barcode, i.active, p.name pname FROM items i JOIN products p ON p.id = i.product_id ORDER BY i.id').all();
+  assert.deepEqual(items.map((i) => [i.name, i.quantity, i.barcode, i.active, i.pname]), [['Old hoodie', 7, '123', 1, 'Old hoodie'], ['Old tee', 2, null, 1, 'Old tee']]);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM stock_movements').get().n, 1);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
+  db.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('serves the app shell and vendored scanner library', async () => {
+  for (const p of ['/', '/app.js', '/manifest.webmanifest', '/vendor/zxing/index.min.js']) assert.equal((await fetch(t.base + p)).status, 200, p);
+  const csp = (await fetch(t.base + '/')).headers.get('content-security-policy');
+  assert.match(csp, /script-src 'self'/);
+});

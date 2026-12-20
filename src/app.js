@@ -5,34 +5,32 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb } from './db.js';
+import { loadConfig } from './config.js';
+import { HttpError, str, parseId, wrap, rateLimit } from './http.js';
+import { toMinor, toMajor } from './money.js';
+import { attachUser, originCheck, requireStaff, authRouter, usersRouter } from './auth.js';
+import { createTracker, trackingRouter } from './tracking.js';
+import { buildProviders } from './payments/providers.js';
+import { createPaymentService } from './payments/index.js';
+import { createShipmentService } from './shipments.js';
+import { cancelOrder, sweepExpired } from './orders.js';
+import { shopRouter } from './routes/shop.js';
+import { ordersRouter, paymentsRouter, shipmentsRouter, productsRouter, reportsRouter } from './routes/admin.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 
 const PHOTO_TYPES = {
-  'image/jpeg': '.jpg',
-  'image/png': '.png',
-  'image/webp': '.webp',
-  'image/heic': '.heic',
-  'image/heif': '.heif',
+  'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/heic': '.heic', 'image/heif': '.heif',
 };
 const MAX_PHOTO_BYTES = 12 * 1024 * 1024;
 
-class HttpError extends Error {
-  constructor(status, message, extra = {}) {
-    super(message);
-    this.status = status;
-    this.extra = extra;
-  }
-}
-
-const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+const flag = (v) => !(v === false || v === 'false' || v === '0' || v === 0);
 
 /** Validate and normalise item fields. `partial` = PATCH (only fields present). */
 function parseItem(body, { partial }) {
   const out = {};
   const has = (k) => body[k] !== undefined;
-
   if (!partial || has('name')) {
     out.name = str(body.name, 200);
     if (!out.name) throw new HttpError(400, 'Name is required');
@@ -40,229 +38,296 @@ function parseItem(body, { partial }) {
   for (const [k, max] of [['category', 80], ['sku', 80], ['size', 40], ['color', 40], ['notes', 2000]]) {
     if (!partial || has(k)) out[k] = str(body[k], max);
   }
-  if (!partial || has('barcode')) {
-    out.barcode = str(body.barcode, 64) || null; // empty -> NULL so manual items don't collide
-  }
+  if (!partial || has('barcode')) out.barcode = str(body.barcode, 64) || null;
   if (!partial || has('quantity')) {
     const q = body.quantity === undefined || body.quantity === '' ? 0 : Number(body.quantity);
-    if (!Number.isInteger(q) || q < 0 || q > 1_000_000) {
-      throw new HttpError(400, 'Quantity must be a whole number, 0 or more');
-    }
+    if (!Number.isInteger(q) || q < 0 || q > 1_000_000) throw new HttpError(400, 'Quantity must be a whole number, 0 or more');
     out.quantity = q;
+  }
+  if (has('active')) out.active = flag(body.active) ? 1 : 0;
+  if (has('product_id') && body.product_id !== '' && body.product_id !== null) {
+    const pid = Number(body.product_id);
+    if (!Number.isInteger(pid) || pid < 1) throw new HttpError(400, 'Invalid product');
+    out.product_id = pid;
   }
   return out;
 }
 
-export function createApp({ dataDir = path.join(ROOT, 'data') } = {}) {
+export function createApp({ dataDir = path.join(ROOT, 'data'), config = loadConfig(), fetchFn = fetch } = {}) {
   const db = openDb(dataDir);
   const uploadDir = path.join(dataDir, 'uploads');
   fs.mkdirSync(uploadDir, { recursive: true });
 
+  const tracker = createTracker(db);
+  const providers = buildProviders(config, fetchFn);
+  const ctx = { db, config, providers, tracker, fetch: fetchFn };
+  ctx.payments = createPaymentService(ctx);
+  ctx.shipments = createShipmentService(ctx);
+  ctx.cancelOrder = (id, opts) => cancelOrder(ctx, id, opts);
+
   const upload = multer({
     storage: multer.diskStorage({
       destination: uploadDir,
-      filename: (_req, file, cb) =>
-        cb(null, crypto.randomUUID() + (PHOTO_TYPES[file.mimetype] ?? '.bin')),
+      filename: (_req, file, cb) => cb(null, crypto.randomUUID() + (PHOTO_TYPES[file.mimetype] ?? '.bin')),
     }),
     limits: { fileSize: MAX_PHOTO_BYTES, files: 1 },
     fileFilter: (_req, file, cb) =>
-      PHOTO_TYPES[file.mimetype]
-        ? cb(null, true)
-        : cb(new HttpError(415, 'Photo must be a JPEG, PNG, WebP or HEIC image')),
+      PHOTO_TYPES[file.mimetype] ? cb(null, true) : cb(new HttpError(415, 'Photo must be a JPEG, PNG, WebP or HEIC image')),
   });
 
   const removePhoto = (name) => {
     if (!name) return;
-    try {
-      fs.rmSync(path.join(uploadDir, path.basename(name)), { force: true });
-    } catch (e) {
-      console.error('Could not remove photo', name, e.message);
-    }
+    try { fs.rmSync(path.join(uploadDir, path.basename(name)), { force: true }); }
+    catch (e) { console.error('Could not remove photo', name, e.message); }
   };
 
   const getItem = db.prepare('SELECT * FROM items WHERE id = ?');
-  const withPhotoUrl = (row) =>
-    row && { ...row, photo_url: row.photo ? `/uploads/${row.photo}` : null };
+  const present = (rows) => {
+    const list = Array.isArray(rows) ? rows : [rows];
+    const ids = list.map((r) => r.id);
+    const prices = new Map();
+    if (ids.length) {
+      const q = db.prepare(`SELECT item_id, currency, amount FROM item_prices WHERE item_id IN (${ids.map(() => '?').join(',')})`).all(...ids);
+      for (const p of q) {
+        if (!prices.has(p.item_id)) prices.set(p.item_id, {});
+        prices.get(p.item_id)[p.currency] = toMajor(p.amount);
+      }
+    }
+    const out = list.map((row) => ({ ...row, active: !!row.active, photo_url: row.photo ? `/uploads/${row.photo}` : null, prices: prices.get(row.id) ?? {} }));
+    return Array.isArray(rows) ? out : out[0];
+  };
+
+  /** Replace an item's price list. Input is in major units, e.g. {"NPR": 2500, "USD": 20}. Blank removes. */
+  function parsePrices(raw) {
+    let obj = raw;
+    if (typeof raw === 'string') {
+      try { obj = JSON.parse(raw); } catch { throw new HttpError(400, 'prices must be JSON'); }
+    }
+    if (obj == null || typeof obj !== 'object' || Array.isArray(obj)) throw new HttpError(400, 'prices must be an object');
+    const rows = [];
+    for (const [cur, val] of Object.entries(obj)) {
+      if (!config.currencies.includes(cur)) throw new HttpError(400, `Unsupported currency ${cur}`);
+      if (val === null || val === '') continue;
+      rows.push([cur, toMinor(val)]);
+    }
+    return rows;
+  }
+  const writePrices = (itemId, rows) => {
+    db.prepare('DELETE FROM item_prices WHERE item_id = ?').run(itemId);
+    for (const [cur, amt] of rows) db.prepare('INSERT INTO item_prices (item_id, currency, amount) VALUES (?, ?, ?)').run(itemId, cur, amt);
+  };
 
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '100kb' }));
+  if (config.trustProxy) app.set('trust proxy', config.trustProxy);
 
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'same-origin');
+    res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'",
+    );
+    next();
+  });
+  app.use(express.json({
+    limit: '100kb',
+    verify: (req, _res, buf) => { if (req.originalUrl.startsWith('/api/shipments/webhook')) req.rawBody = buf; },
+  }));
+  app.use(originCheck);
+  app.use(attachUser(ctx));
+
+  const audit = tracker.audit;
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
 
-  // ---- Items ---------------------------------------------------------------
+  app.use('/api/auth', authRouter({ db, config, audit }));
+  app.use('/api/users', usersRouter({ db, audit }));
+  app.use('/api/shop', shopRouter(ctx));
+  app.use('/api/orders', ordersRouter(ctx));
+  app.use('/api/payments', paymentsRouter(ctx));
+  app.use('/api/shipments', shipmentsRouter(ctx));
+  app.use('/api/products', productsRouter(ctx));
+  app.use('/api/reports', reportsRouter(ctx));
+  app.use('/api/tracking', trackingRouter({ db, tracker, rateLimiter: rateLimit({ windowMs: 60_000, max: 30 }) }));
 
-  app.get('/api/items', (req, res) => {
+  // ---- Stock items (staff only) ---------------------------------------------
+  const stock = express.Router();
+  stock.use(requireStaff);
+
+  stock.get('/items', (req, res) => {
     const q = str(req.query.q, 100);
     const category = str(req.query.category, 80);
-    const where = [];
-    const params = [];
+    const where = [], params = [];
     if (q) {
-      where.push(`(name LIKE ? ESCAPE '\\' OR sku LIKE ? ESCAPE '\\' OR barcode LIKE ? ESCAPE '\\'
-                   OR category LIKE ? ESCAPE '\\' OR color LIKE ? ESCAPE '\\')`);
+      where.push(`(name LIKE ? ESCAPE '\\' OR sku LIKE ? ESCAPE '\\' OR barcode LIKE ? ESCAPE '\\' OR category LIKE ? ESCAPE '\\' OR color LIKE ? ESCAPE '\\')`);
       const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
       params.push(like, like, like, like, like);
     }
-    if (category) {
-      where.push('category = ? COLLATE NOCASE');
-      params.push(category);
-    }
-    const sql = `SELECT * FROM items ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-                 ORDER BY updated_at DESC, id DESC LIMIT 500`;
-    res.json(db.prepare(sql).all(...params).map(withPhotoUrl));
+    if (category) { where.push('category = ? COLLATE NOCASE'); params.push(category); }
+    const sql = `SELECT * FROM items ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY updated_at DESC, id DESC LIMIT 500`;
+    res.json(present(db.prepare(sql).all(...params)));
   });
 
-  app.get('/api/categories', (_req, res) => {
-    const rows = db
-      .prepare("SELECT DISTINCT category FROM items WHERE category <> '' ORDER BY category COLLATE NOCASE")
-      .all();
-    res.json(rows.map((r) => r.category));
+  stock.get('/categories', (_req, res) => {
+    res.json(db.prepare("SELECT DISTINCT category FROM items WHERE category <> '' ORDER BY category COLLATE NOCASE").all().map((r) => r.category));
   });
 
-  app.get('/api/items/barcode/:code', (req, res) => {
+  stock.get('/items/barcode/:code', (req, res) => {
     const row = db.prepare('SELECT * FROM items WHERE barcode = ?').get(str(req.params.code, 64));
     if (!row) throw new HttpError(404, 'No item with that barcode');
-    res.json(withPhotoUrl(row));
+    res.json(present(row));
   });
 
-  app.get('/api/items/:id', (req, res) => {
-    const row = getItem.get(Number(req.params.id));
+  stock.get('/items/:id', (req, res) => {
+    const row = getItem.get(parseId(req.params.id));
     if (!row) throw new HttpError(404, 'Item not found');
-    const movements = db
-      .prepare('SELECT id, delta, reason, created_at FROM stock_movements WHERE item_id = ? ORDER BY id DESC LIMIT 50')
-      .all(row.id);
-    res.json({ ...withPhotoUrl(row), movements });
+    const movements = db.prepare('SELECT id, delta, reason, created_at FROM stock_movements WHERE item_id = ? ORDER BY id DESC LIMIT 50').all(row.id);
+    res.json({ ...present(row), movements });
   });
 
-  app.post('/api/items', upload.single('photo'), (req, res) => {
+  stock.post('/items', upload.single('photo'), (req, res) => {
     const photo = req.file?.filename ?? null;
     try {
       const f = parseItem(req.body, { partial: false });
-      db.exec('BEGIN');
+      const prices = req.body.prices !== undefined ? parsePrices(req.body.prices) : [];
+      db.exec('BEGIN IMMEDIATE');
       try {
-        const info = db
-          .prepare(
-            `INSERT INTO items (name, category, sku, barcode, size, color, quantity, notes, photo)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          )
-          .run(f.name, f.category, f.sku, f.barcode, f.size, f.color, f.quantity, f.notes, photo);
-        const id = Number(info.lastInsertRowid);
-        if (f.quantity > 0) {
-          db.prepare('INSERT INTO stock_movements (item_id, delta, reason) VALUES (?, ?, ?)').run(
-            id, f.quantity, 'Initial stock',
-          );
+        let productId = f.product_id;
+        if (productId && !db.prepare('SELECT 1 FROM products WHERE id = ?').get(productId)) throw new HttpError(400, 'Product not found');
+        if (!productId) {
+          productId = Number(db.prepare('INSERT INTO products (name, category, description) VALUES (?, ?, ?)').run(f.name, f.category, f.notes).lastInsertRowid);
         }
+        const info = db.prepare(
+          `INSERT INTO items (name, category, sku, barcode, size, color, quantity, notes, photo, product_id, active)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(f.name, f.category, f.sku, f.barcode, f.size, f.color, f.quantity, f.notes, photo, productId, f.active ?? 1);
+        const id = Number(info.lastInsertRowid);
+        if (f.quantity > 0) db.prepare('INSERT INTO stock_movements (item_id, delta, reason) VALUES (?, ?, ?)').run(id, f.quantity, 'Initial stock');
+        writePrices(id, prices);
         db.exec('COMMIT');
-        res.status(201).json(withPhotoUrl(getItem.get(id)));
+        audit(req, 'item.create', 'item', id, { name: f.name, quantity: f.quantity });
+        res.status(201).json(present(getItem.get(id)));
       } catch (e) {
         db.exec('ROLLBACK');
         throw e;
       }
     } catch (e) {
       removePhoto(photo);
-      throw translateDbError(e, db);
+      throw translateDbError(e);
     }
   });
 
-  app.patch('/api/items/:id', upload.single('photo'), (req, res) => {
+  stock.patch('/items/:id', upload.single('photo'), (req, res) => {
     const newPhoto = req.file?.filename ?? null;
     try {
-      const id = Number(req.params.id);
+      const id = parseId(req.params.id);
       const existing = getItem.get(id);
       if (!existing) throw new HttpError(404, 'Item not found');
       const f = parseItem(req.body, { partial: true });
-      // Quantity changes go through /adjust so they stay in the history.
-      delete f.quantity;
+      delete f.quantity; // quantity changes go through /adjust so history stays accurate
+      if (f.product_id && !db.prepare('SELECT 1 FROM products WHERE id = ?').get(f.product_id)) throw new HttpError(400, 'Product not found');
+      const prices = req.body.prices !== undefined ? parsePrices(req.body.prices) : null;
       if (newPhoto) f.photo = newPhoto;
       const cols = Object.keys(f);
-      if (cols.length) {
-        db.prepare(
-          `UPDATE items SET ${cols.map((c) => `${c} = ?`).join(', ')},
-           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`,
-        ).run(...cols.map((c) => f[c]), id);
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        if (cols.length) {
+          db.prepare(`UPDATE items SET ${cols.map((c) => `${c} = ?`).join(', ')}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`)
+            .run(...cols.map((c) => f[c]), id);
+        }
+        if (prices) writePrices(id, prices);
+        db.exec('COMMIT');
+      } catch (e) {
+        db.exec('ROLLBACK');
+        throw e;
       }
       if (newPhoto) removePhoto(existing.photo);
-      res.json(withPhotoUrl(getItem.get(id)));
+      audit(req, 'item.update', 'item', id, { fields: Object.keys(req.body ?? {}) });
+      res.json(present(getItem.get(id)));
     } catch (e) {
       removePhoto(newPhoto);
-      throw translateDbError(e, db);
+      throw translateDbError(e);
     }
   });
 
-  app.post('/api/items/:id/adjust', (req, res) => {
-    const id = Number(req.params.id);
+  stock.put('/items/:id/prices', (req, res) => {
+    const id = parseId(req.params.id);
+    if (!getItem.get(id)) throw new HttpError(404, 'Item not found');
+    const rows = parsePrices(req.body?.prices);
+    writePrices(id, rows);
+    audit(req, 'item.prices', 'item', id, { prices: req.body?.prices });
+    res.json(present(getItem.get(id)));
+  });
+
+  stock.post('/items/:id/adjust', (req, res) => {
+    const id = parseId(req.params.id);
     const delta = Number(req.body?.delta);
-    if (!Number.isInteger(delta) || delta === 0 || Math.abs(delta) > 1_000_000) {
-      throw new HttpError(400, 'delta must be a non-zero whole number');
-    }
+    if (!Number.isInteger(delta) || delta === 0 || Math.abs(delta) > 1_000_000) throw new HttpError(400, 'delta must be a non-zero whole number');
     const reason = str(req.body?.reason, 200);
     db.exec('BEGIN IMMEDIATE');
     try {
       const item = getItem.get(id);
       if (!item) throw new HttpError(404, 'Item not found');
-      if (item.quantity + delta < 0) {
-        throw new HttpError(409, `Only ${item.quantity} in stock`, { quantity: item.quantity });
-      }
-      db.prepare(
-        "UPDATE items SET quantity = quantity + ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
-      ).run(delta, id);
+      if (item.quantity + delta < 0) throw new HttpError(409, `Only ${item.quantity} in stock`, { quantity: item.quantity });
+      db.prepare("UPDATE items SET quantity = quantity + ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?").run(delta, id);
       db.prepare('INSERT INTO stock_movements (item_id, delta, reason) VALUES (?, ?, ?)').run(id, delta, reason);
       db.exec('COMMIT');
     } catch (e) {
       db.exec('ROLLBACK');
       throw e;
     }
-    res.json(withPhotoUrl(getItem.get(id)));
+    audit(req, 'stock.adjust', 'item', id, { delta, reason });
+    res.json(present(getItem.get(id)));
   });
 
-  app.delete('/api/items/:id', (req, res) => {
-    const id = Number(req.params.id);
+  stock.delete('/items/:id', (req, res) => {
+    const id = parseId(req.params.id);
     const existing = getItem.get(id);
     if (!existing) throw new HttpError(404, 'Item not found');
     db.prepare('DELETE FROM items WHERE id = ?').run(id);
     removePhoto(existing.photo);
+    audit(req, 'item.delete', 'item', id, { name: existing.name });
     res.status(204).end();
   });
 
-  // ---- Static --------------------------------------------------------------
+  app.use('/api', stock);
 
-  app.use(
-    '/uploads',
-    express.static(uploadDir, {
-      index: false,
-      maxAge: '30d',
-      immutable: true,
-      setHeaders: (res) => res.setHeader('X-Content-Type-Options', 'nosniff'),
-    }),
-  );
+  // ---- Static ---------------------------------------------------------------
+  app.use('/uploads', express.static(uploadDir, {
+    index: false, maxAge: '30d', immutable: true,
+    setHeaders: (res) => res.setHeader('X-Content-Type-Options', 'nosniff'),
+  }));
   app.use('/vendor/zxing', express.static(path.join(ROOT, 'node_modules/@zxing/library/umd')));
   app.use(express.static(path.join(ROOT, 'public')));
 
   app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Not found')));
 
-  // ---- Errors --------------------------------------------------------------
-
+  // ---- Errors ---------------------------------------------------------------
   // eslint-disable-next-line no-unused-vars
-  app.use((err, _req, res, _next) => {
+  app.use((err, req, res, _next) => {
     if (err instanceof multer.MulterError) {
       const tooBig = err.code === 'LIMIT_FILE_SIZE';
       return res.status(tooBig ? 413 : 400).json({ error: tooBig ? 'Photo is too large (max 12 MB)' : err.message });
     }
     if (err instanceof HttpError) return res.status(err.status).json({ error: err.message, ...err.extra });
     if (err?.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid JSON' });
+    if (err?.type === 'entity.too.large') return res.status(413).json({ error: 'Request too large' });
     console.error(err);
+    tracker.issue({ kind: 'server_error', message: err?.message ?? 'Server error', detail: err?.stack ?? '', url: `${req.method} ${req.path}`, userId: req.user?.id ?? null });
     res.status(500).json({ error: 'Something went wrong' });
   });
 
+  app.locals.ctx = ctx;
+  app.locals.sweep = () => sweepExpired(ctx);
   app.locals.close = () => db.close();
   return app;
 }
 
 /** Turn SQLite constraint failures into friendly HTTP errors. */
-function translateDbError(e, db) {
+function translateDbError(e) {
   if (e instanceof HttpError || e instanceof multer.MulterError) return e;
-  if (/UNIQUE constraint failed: items\.barcode/.test(e?.message ?? '')) {
-    return new HttpError(409, 'An item with this barcode already exists');
-  }
+  if (/UNIQUE constraint failed: items\.barcode/.test(e?.message ?? '')) return new HttpError(409, 'An item with this barcode already exists');
   return e;
 }
