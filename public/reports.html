@@ -34,7 +34,11 @@
         <button type="button" data-days="30" aria-pressed="true">30 days</button>
         <button type="button" data-days="90" aria-pressed="false">90 days</button>
       </div>
-      <span id="updated" class="muted"></span>
+      <span class="row flush">
+        <a class="btn" href="/api/reports/export/items.csv">⬇ Stock (Excel)</a>
+        <a class="btn" href="/api/reports/export/orders.csv">⬇ Orders (Excel)</a>
+        <span id="updated" class="muted"></span>
+      </span>
     </div>
     <div id="dashKpis" class="kpis"></div>
     <div class="dash-grid">

@@ -5,6 +5,19 @@ import { requireStaff, requireAdmin } from '../auth.js';
 import { toMajor } from '../money.js';
 import { SHIPMENT_STATUSES } from '../shipments.js';
 
+/** CSV cell: quoted, and text starting with = + - @ is neutralised so Excel never runs it as a formula. */
+const csvCell = (v) => {
+  let s = v == null ? '' : String(v);
+  if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = `'${s}`;
+  return `"${s.replace(/"/g, '""')}"`;
+};
+function sendCsv(res, name, headers, rows) {
+  const body = '\ufeff' + [headers, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n');
+  res.set('Content-Type', 'text/csv; charset=utf-8');
+  res.set('Content-Disposition', `attachment; filename="${name}-${new Date().toISOString().slice(0, 10)}.csv"`);
+  res.send(body);
+}
+
 function dateRange(q) {
   const parse = (v) => {
     if (!v) return null;
@@ -317,6 +330,28 @@ export function reportsRouter(ctx) {
       totals: { ...totals, out_of_stock: totals.out_of_stock ?? 0, low_stock: totals.low_stock ?? 0 },
       generated_at: new Date().toISOString(),
     });
+  });
+
+  r.get('/export/items.csv', (req, res) => {
+    const rows = db.prepare(
+      `SELECT i.*, (SELECT amount FROM item_prices WHERE item_id = i.id AND currency = 'NPR') npr
+       FROM items i ORDER BY i.name, i.size, i.color`,
+    ).all();
+    req.app.locals.ctx?.tracker?.audit(req, 'export.items', 'report', '', { rows: rows.length });
+    sendCsv(res, 'stock', ['Name', 'Category', 'Size', 'Colour', 'SKU', 'Barcode', 'Quantity', 'Low-stock level', 'Price NPR', 'In shop', 'Updated'],
+      rows.map((i) => [i.name, i.category, i.size, i.color, i.sku, i.barcode ?? '', i.quantity, i.reorder_level || '', i.npr != null ? toMajor(i.npr) : '', i.active ? 'yes' : 'no', i.updated_at]));
+  });
+
+  r.get('/export/orders.csv', (req, res) => {
+    const { from, to } = dateRange(req.query);
+    const rows = db.prepare(
+      `SELECT o.*, (SELECT GROUP_CONCAT(oi.quantity || ' x ' || oi.name || CASE WHEN oi.variant <> '' THEN ' (' || oi.variant || ')' ELSE '' END, '; ')
+                    FROM order_items oi WHERE oi.order_id = o.id) lines
+       FROM orders o WHERE o.created_at >= ? AND o.created_at <= ? ORDER BY o.id DESC`,
+    ).all(from, to);
+    req.app.locals.ctx?.tracker?.audit(req, 'export.orders', 'report', '', { rows: rows.length });
+    sendCsv(res, 'orders', ['Order', 'Date', 'Status', 'Payment', 'Fulfilment', 'Currency', 'Total', 'Customer', 'Phone', 'City', 'Items'],
+      rows.map((o) => [o.number, o.created_at, o.status, o.payment_status, o.fulfilment, o.currency, toMajor(o.total), o.contact_name, o.contact_phone, o.ship_city, o.lines ?? '']));
   });
 
   // Cash that couriers have collected for us but not yet handed over.

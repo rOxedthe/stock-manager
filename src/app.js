@@ -89,6 +89,23 @@ export function createApp({ dataDir = path.join(ROOT, 'data'), config = loadConf
       PHOTO_TYPES[file.mimetype] ? cb(null, true) : cb(new HttpError(415, 'Photo must be a JPEG, PNG, WebP or HEIC image')),
   });
 
+  // The browser's claimed type is not trusted: check the file's first bytes really are an image.
+  const isRealImage = (file) => {
+    const fd = fs.openSync(file.path, 'r');
+    const b = Buffer.alloc(12);
+    try { fs.readSync(fd, b, 0, 12, 0); } finally { fs.closeSync(fd); }
+    return (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) ||                    // JPEG
+      b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) || // PNG
+      (b.toString('ascii', 0, 4) === 'RIFF' && b.toString('ascii', 8, 12) === 'WEBP') ||  // WebP
+      b.toString('ascii', 4, 8) === 'ftyp';                                            // HEIC/HEIF
+  };
+  const checkUpload = (req) => {
+    if (req.file && !isRealImage(req.file)) {
+      fs.rmSync(req.file.path, { force: true });
+      throw new HttpError(415, 'That file is not a real photo (JPEG, PNG, WebP or HEIC)');
+    }
+  };
+
   const removePhoto = (name) => {
     if (!name) return;
     try { fs.rmSync(path.join(uploadDir, path.basename(name)), { force: true }); }
@@ -140,6 +157,9 @@ export function createApp({ dataDir = path.join(ROOT, 'data'), config = loadConf
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'same-origin');
     res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
+    if (config.secureCookies) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+    // Private data (stock, orders, accounts) must never be stored by browsers or proxies.
+    if (_req.path.startsWith('/api/')) res.setHeader('Cache-Control', 'no-store');
     res.setHeader(
       'Content-Security-Policy',
       "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'",
@@ -250,6 +270,7 @@ export function createApp({ dataDir = path.join(ROOT, 'data'), config = loadConf
   });
 
   stock.post('/items', upload.single('photo'), (req, res) => {
+    checkUpload(req);
     const photo = req.file?.filename ?? null;
     try {
       const f = parseItem(req.body, { partial: false });
@@ -290,6 +311,7 @@ export function createApp({ dataDir = path.join(ROOT, 'data'), config = loadConf
   });
 
   stock.patch('/items/:id', upload.single('photo'), (req, res) => {
+    checkUpload(req);
     const newPhoto = req.file?.filename ?? null;
     try {
       const id = parseId(req.params.id);

@@ -130,6 +130,11 @@ export function authRouter({ db, config, audit }) {
     windowMs: 15 * 60_000, max: 8,
     key: (req) => `${req.ip}|${str(req.body?.username ?? req.body?.email, 200).toLowerCase()}`,
   });
+  // Second limit per account, whatever the IP: stops password guessing spread across many devices.
+  const accountLimit = rateLimit({
+    windowMs: 15 * 60_000, max: 30,
+    key: (req) => `acct|${str(req.body?.username ?? req.body?.email, 200).toLowerCase()}`,
+  });
   const registerLimit = rateLimit({ windowMs: 60 * 60_000, max: 10 });
 
   async function startSession(res, userId) {
@@ -141,7 +146,7 @@ export function authRouter({ db, config, audit }) {
     db.prepare("DELETE FROM sessions WHERE expires_at < strftime('%Y-%m-%dT%H:%M:%fZ','now')").run();
   }
 
-  r.post('/login', loginLimit, wrap(async (req, res) => {
+  r.post('/login', loginLimit, accountLimit, wrap(async (req, res) => {
     // "email" field accepts a username or an email address.
     const login = str(req.body?.username ?? req.body?.email, 200).toLowerCase();
     const password = typeof req.body?.password === 'string' ? req.body.password.slice(0, 200) : '';
@@ -149,6 +154,7 @@ export function authRouter({ db, config, audit }) {
     const ok = await verifyPassword(password, user?.password_hash ?? DUMMY_HASH);
     if (!user || !ok || !user.active) throw new HttpError(401, 'Wrong username or password');
     loginLimit.clear(req);
+    accountLimit.clear(req);
     await startSession(res, user.id);
     audit?.(req, 'auth.login', 'user', user.id, {}, user);
     res.json(publicUser(user));
