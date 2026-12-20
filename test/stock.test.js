@@ -141,7 +141,7 @@ test('upgrading a database from the original single-table version keeps every it
   const items = db.prepare('SELECT i.name, i.quantity, i.barcode, i.active, p.name pname FROM items i JOIN products p ON p.id = i.product_id ORDER BY i.id').all();
   assert.deepEqual(items.map((i) => [i.name, i.quantity, i.barcode, i.active, i.pname]), [['Old hoodie', 7, '123', 1, 'Old hoodie'], ['Old tee', 2, null, 1, 'Old tee']]);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM stock_movements').get().n, 1);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 5);
   db.close();
   fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -150,4 +150,29 @@ test('serves the app shell and vendored scanner library', async () => {
   for (const p of ['/', '/app.js', '/manifest.webmanifest', '/vendor/zxing/index.min.js']) assert.equal((await fetch(t.base + p)).status, 200, p);
   const csp = (await fetch(t.base + '/')).headers.get('content-security-policy');
   assert.match(csp, /script-src 'self'/);
+});
+
+test('a retried create or stock change (same client_ref) is saved once', async () => {
+  const a = await staff.raw('POST', '/api/items', form({ name: 'Retry tee', quantity: '4', client_ref: 'retry-item-0001' }));
+  const b = await staff.raw('POST', '/api/items', form({ name: 'Retry tee', quantity: '4', client_ref: 'retry-item-0001' }));
+  assert.equal(a.status, 201);
+  assert.equal(b.status, 200);
+  assert.equal(b.data.id, a.data.id);
+  assert.equal(t.db.prepare("SELECT COUNT(*) n FROM items WHERE name = 'Retry tee'").get().n, 1);
+  for (let i = 0; i < 3; i++) await staff.post(`/api/items/${a.data.id}/adjust`, { delta: 2, client_ref: 'retry-adjust-01' });
+  assert.equal((await staff.get(`/api/items/${a.data.id}`)).data.quantity, 6);
+  assert.equal((await staff.raw('POST', '/api/items', form({ name: 'Bad ref', client_ref: 'x y' }))).status, 400);
+});
+
+test('low-stock level is saved and validated', async () => {
+  const r = await staff.raw('POST', '/api/items', form({ name: 'Levelled', reorder_level: '5' }));
+  assert.equal(r.data.reorder_level, 5);
+  assert.equal((await staff.raw('POST', '/api/items', form({ name: 'Bad level', reorder_level: '-1' }))).status, 400);
+});
+
+test('an item on an open order cannot be deleted', async () => {
+  const item = await seedItem(staff, { name: 'On order' });
+  const o = await t.anon().post('/api/shop/orders', { items: [{ item_id: item.id, quantity: 1 }], currency: 'NPR', contact: { name: 'A', phone: '9800000000' }, shipping: { address: 'x', city: 'y' }, payment_method: 'cod' });
+  assert.equal(o.status, 201);
+  assert.equal((await staff.del(`/api/items/${item.id}`)).status, 409);
 });

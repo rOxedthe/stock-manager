@@ -65,7 +65,15 @@ export function shopRouter(ctx) {
     const allowed = payments.availableMethods({ currency, total: Number.MAX_SAFE_INTEGER });
     if (!allowed.some((m) => m.id === method)) throw new HttpError(400, 'Choose a payment method');
 
-    const { id, publicToken } = createOrder(ctx, body, { source: 'web', userId: req.user?.role === 'customer' ? req.user.id : null });
+    const { id, publicToken, duplicate } = createOrder(ctx, body, { source: 'web', userId: req.user?.role === 'customer' ? req.user.id : null });
+    if (duplicate) {
+      const existing = db.prepare('SELECT status, payment_status FROM orders WHERE id = ?').get(id);
+      let instruction = null;
+      if (existing.status === 'pending' && existing.payment_status === 'unpaid') {
+        try { instruction = (await payments.start(id, method)).instruction; } catch { /* customer can retry from the order page */ }
+      }
+      return res.status(200).json({ order: loadOrder(db, id), token: publicToken, instruction, payment_error: null });
+    }
     tracker.audit(req, 'order.create', 'order', id, { source: 'web', method });
 
     let payment = null, paymentError = null;

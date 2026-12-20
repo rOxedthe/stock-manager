@@ -1,6 +1,12 @@
 // Shared helpers for every page (staff and storefront).
 
 export const $ = (s, root = document) => root.querySelector(s);
+
+/** Random id for safe retries (crypto.randomUUID needs HTTPS; getRandomValues works everywhere). */
+export function newRef() {
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  return [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
 export const $$ = (s, root = document) => [...root.querySelectorAll(s)];
 
 /** Build an element safely (text is never parsed as HTML). */

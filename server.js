@@ -31,6 +31,11 @@ const sweeper = setInterval(() => {
 }, 60_000);
 sweeper.unref();
 
+// Automatic database backups: one at start-up, then every 6 hours (newest 14 kept in DATA_DIR/backups).
+const doBackup = () => { try { app.locals.backup('auto'); } catch (e) { tracker.issue({ kind: 'server_error', message: `Backup failed: ${e.message}`, detail: e.stack }); } };
+doBackup();
+setInterval(doBackup, 6 * 3600_000).unref();
+
 const server = app.listen(port, host, () => {
   console.log(`Stock Manager running on ${config.publicUrl} (port ${port})`);
 });

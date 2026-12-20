@@ -4,23 +4,59 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#111827">
-  <title>Reports - Stock Manager</title>
+  <title>Dashboard - Stock Manager</title>
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/styles.css">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Ronin Stock">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
   <header class="topbar">
-    <h1>Reports</h1>
+    <h1>Dashboard</h1>
+    <div class="row flush"><span id="live" class="live off">Connecting…</span></div>
     <nav aria-label="Main" class="nav">
       <a href="/">Stock</a>
       <a href="/orders.html">Orders</a>
       <a href="/reports.html" aria-current="page">Reports</a>
+      <a href="/team.html">Team</a>
       <button type="button" class="btn ghost" id="signOut">Sign out</button>
     </nav>
   </header>
 
   <main id="main" class="wide">
+    <div class="row between wrap flush">
+      <div class="range" role="group" aria-label="Date range">
+        <button type="button" data-days="7" aria-pressed="false">7 days</button>
+        <button type="button" data-days="30" aria-pressed="true">30 days</button>
+        <button type="button" data-days="90" aria-pressed="false">90 days</button>
+      </div>
+      <span id="updated" class="muted"></span>
+    </div>
+    <div id="dashKpis" class="kpis"></div>
+    <div class="dash-grid">
+      <div class="chart-card">
+        <div class="chart-head"><h3>Sales (NPR)</h3><span class="hero" id="salesHero"></span></div>
+        <div class="chart-box" id="salesChart"></div><div id="salesTable"></div>
+      </div>
+      <div class="chart-card">
+        <div class="chart-head"><h3>Stock by category</h3></div>
+        <div class="chart-box" id="catChart"></div>
+      </div>
+      <div class="chart-card">
+        <div class="chart-head"><h3>Stock in and out</h3><span class="hero" id="flowHero"></span></div>
+        <div class="legend"><span><i class="sw-1"></i>Units in (restocks)</span><span><i class="sw-2"></i>Units out (sales, removals)</span></div>
+        <div class="chart-box" id="flowChart"></div><div id="flowTable"></div>
+      </div>
+      <div class="chart-card">
+        <div class="chart-head"><h3>Orders</h3><span class="hero" id="ordersHero"></span></div>
+        <div class="chart-box" id="ordersChart"></div>
+      </div>
+    </div>
+    <h2 class="spaced">Details</h2>
     <section aria-labelledby="h-attn"><h2 id="h-attn">Needs attention</h2><div id="attention" class="tiles"></div></section>
     <section aria-labelledby="h-sales">
       <h2 id="h-sales">Sales</h2>
@@ -36,6 +72,9 @@
     <section aria-labelledby="h-ai" id="aiSection" hidden><h2 id="h-ai">AI usage</h2><div id="ai"></div></section>
     <section aria-labelledby="h-audit" id="auditSection" hidden><h2 id="h-audit">Activity log</h2><div id="audit"></div></section>
   </main>
+  <script type="module" src="/nav.js"></script>
   <script type="module" src="/reports.js"></script>
+  <script type="module" src="/dashboard.js"></script>
+  <script type="module" src="/install.js"></script>
 </body>
 </html>

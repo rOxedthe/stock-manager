@@ -4,7 +4,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openDb } from './db.js';
+import { openDb, closeDb, backupDb } from './db.js';
+import { EventEmitter } from 'node:events';
 import { loadConfig } from './config.js';
 import { HttpError, str, parseId, wrap, rateLimit } from './http.js';
 import { toMinor, toMajor } from './money.js';
@@ -45,12 +46,25 @@ function parseItem(body, { partial }) {
     out.quantity = q;
   }
   if (has('active')) out.active = flag(body.active) ? 1 : 0;
+  if (has('reorder_level') && body.reorder_level !== '') {
+    const r = Number(body.reorder_level);
+    if (!Number.isInteger(r) || r < 0 || r > 1_000_000) throw new HttpError(400, 'Low-stock level must be a whole number, 0 or more');
+    out.reorder_level = r;
+  }
   if (has('product_id') && body.product_id !== '' && body.product_id !== null) {
     const pid = Number(body.product_id);
     if (!Number.isInteger(pid) || pid < 1) throw new HttpError(400, 'Invalid product');
     out.product_id = pid;
   }
   return out;
+}
+
+/** Optional retry id sent by the app; letters, digits, dashes only. */
+function clientRef(v) {
+  const r = typeof v === 'string' ? v.trim() : '';
+  if (!r) return null;
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(r)) throw new HttpError(400, 'Invalid client_ref');
+  return r;
 }
 
 export function createApp({ dataDir = path.join(ROOT, 'data'), config = loadConfig(), fetchFn = fetch } = {}) {
@@ -132,6 +146,20 @@ export function createApp({ dataDir = path.join(ROOT, 'data'), config = loadConf
     );
     next();
   });
+  // Behind the Cloudflare Worker: trust its client-IP header only when it proves itself with the shared
+  // secret, and refuse tunnel traffic that skipped the Worker. Plain local/LAN requests are unaffected.
+  app.use((req, _res, next) => {
+    const viaCloudflare = !!(req.headers['cf-ray'] || req.headers['cf-connecting-ip']);
+    const proven = config.proxySecret && req.headers['x-proxy-secret'] === config.proxySecret;
+    if (proven) {
+      const ip = String(req.headers['x-client-ip'] || '').slice(0, 64);
+      if (ip) Object.defineProperty(req, 'ip', { value: ip, configurable: true });
+      req.headers.host = String(req.headers['x-forwarded-host'] || req.headers.host);
+    } else if (config.proxySecret && viaCloudflare) {
+      return next(new HttpError(403, 'Use the official address'));
+    }
+    next();
+  });
   app.use(express.json({
     limit: '100kb',
     verify: (req, _res, buf) => { if (req.originalUrl.startsWith('/api/shipments/webhook')) req.rawBody = buf; },
@@ -141,6 +169,36 @@ export function createApp({ dataDir = path.join(ROOT, 'data'), config = loadConf
 
   const audit = tracker.audit;
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
+
+  // ---- Live updates: every successful write tells open staff screens to refresh ----
+  const bus = new EventEmitter();
+  bus.setMaxListeners(500);
+  ctx.bus = bus;
+  app.use('/api', (req, res, next) => {
+    if (req.method !== 'GET') {
+      res.on('finish', () => {
+        if (res.statusCode < 400) bus.emit('change', { what: req.path.split('/')[1] || 'data', at: new Date().toISOString() });
+      });
+    }
+    next();
+  });
+  app.get('/api/events', requireStaff, (req, res) => {
+    res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+    res.flushHeaders();
+    res.write('retry: 3000\n\n');
+    const send = (e) => res.write(`event: change\ndata: ${JSON.stringify(e)}\n\n`);
+    const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
+    bus.on('change', send);
+    req.on('close', () => { clearInterval(ping); bus.off('change', send); });
+  });
+
+  // Admin: download a consistent copy of the whole database.
+  app.get('/api/backup', requireStaff, (req, res, next) => {
+    if (req.user.role !== 'admin') return next(new HttpError(403, 'Admins only'));
+    const file = backupDb(db, dataDir, 'download', 1000);
+    audit(req, 'backup.download', 'db', '', {});
+    res.download(file, path.basename(file), () => fs.rmSync(file, { force: true }));
+  });
 
   app.use('/api/auth', authRouter({ db, config, audit }));
   app.use('/api/users', usersRouter({ db, audit }));
@@ -192,17 +250,25 @@ export function createApp({ dataDir = path.join(ROOT, 'data'), config = loadConf
     try {
       const f = parseItem(req.body, { partial: false });
       const prices = req.body.prices !== undefined ? parsePrices(req.body.prices) : [];
+      const ref = clientRef(req.body.client_ref);
       db.exec('BEGIN IMMEDIATE');
       try {
+        // Same request sent twice (retry after a dropped connection): return the first item.
+        const dup = ref && db.prepare('SELECT * FROM items WHERE client_ref = ?').get(ref);
+        if (dup) {
+          db.exec('ROLLBACK');
+          removePhoto(photo);
+          return res.status(200).json(present(dup));
+        }
         let productId = f.product_id;
         if (productId && !db.prepare('SELECT 1 FROM products WHERE id = ?').get(productId)) throw new HttpError(400, 'Product not found');
         if (!productId) {
           productId = Number(db.prepare('INSERT INTO products (name, category, description) VALUES (?, ?, ?)').run(f.name, f.category, f.notes).lastInsertRowid);
         }
         const info = db.prepare(
-          `INSERT INTO items (name, category, sku, barcode, size, color, quantity, notes, photo, product_id, active)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).run(f.name, f.category, f.sku, f.barcode, f.size, f.color, f.quantity, f.notes, photo, productId, f.active ?? 1);
+          `INSERT INTO items (name, category, sku, barcode, size, color, quantity, notes, photo, product_id, active, reorder_level, client_ref)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(f.name, f.category, f.sku, f.barcode, f.size, f.color, f.quantity, f.notes, photo, productId, f.active ?? 1, f.reorder_level ?? 0, ref);
         const id = Number(info.lastInsertRowid);
         if (f.quantity > 0) db.prepare('INSERT INTO stock_movements (item_id, delta, reason) VALUES (?, ?, ?)').run(id, f.quantity, 'Initial stock');
         writePrices(id, prices);
@@ -256,7 +322,8 @@ export function createApp({ dataDir = path.join(ROOT, 'data'), config = loadConf
     const id = parseId(req.params.id);
     if (!getItem.get(id)) throw new HttpError(404, 'Item not found');
     const rows = parsePrices(req.body?.prices);
-    writePrices(id, rows);
+    db.exec('BEGIN IMMEDIATE');
+    try { writePrices(id, rows); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; }
     audit(req, 'item.prices', 'item', id, { prices: req.body?.prices });
     res.json(present(getItem.get(id)));
   });
@@ -266,13 +333,19 @@ export function createApp({ dataDir = path.join(ROOT, 'data'), config = loadConf
     const delta = Number(req.body?.delta);
     if (!Number.isInteger(delta) || delta === 0 || Math.abs(delta) > 1_000_000) throw new HttpError(400, 'delta must be a non-zero whole number');
     const reason = str(req.body?.reason, 200);
+    const ref = clientRef(req.body?.client_ref);
     db.exec('BEGIN IMMEDIATE');
     try {
+      // A retried +/- (same client_ref) is applied once only.
+      if (ref && db.prepare('SELECT 1 FROM stock_movements WHERE client_ref = ?').get(ref)) {
+        db.exec('ROLLBACK');
+        return res.json(present(getItem.get(id)));
+      }
       const item = getItem.get(id);
       if (!item) throw new HttpError(404, 'Item not found');
       if (item.quantity + delta < 0) throw new HttpError(409, `Only ${item.quantity} in stock`, { quantity: item.quantity });
       db.prepare("UPDATE items SET quantity = quantity + ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?").run(delta, id);
-      db.prepare('INSERT INTO stock_movements (item_id, delta, reason) VALUES (?, ?, ?)').run(id, delta, reason);
+      db.prepare('INSERT INTO stock_movements (item_id, delta, reason, client_ref) VALUES (?, ?, ?, ?)').run(id, delta, reason, ref);
       db.exec('COMMIT');
     } catch (e) {
       db.exec('ROLLBACK');
@@ -286,6 +359,11 @@ export function createApp({ dataDir = path.join(ROOT, 'data'), config = loadConf
     const id = parseId(req.params.id);
     const existing = getItem.get(id);
     if (!existing) throw new HttpError(404, 'Item not found');
+    const open = db.prepare(
+      `SELECT o.number FROM order_items oi JOIN orders o ON o.id = oi.order_id
+       WHERE oi.item_id = ? AND o.status IN ('pending','confirmed','packed','shipped') LIMIT 1`,
+    ).get(id);
+    if (open) throw new HttpError(409, `This item is on open order ${open.number}. Finish or cancel that order first, or hide the item from the shop instead.`);
     db.prepare('DELETE FROM items WHERE id = ?').run(id);
     removePhoto(existing.photo);
     audit(req, 'item.delete', 'item', id, { name: existing.name });
@@ -321,7 +399,8 @@ export function createApp({ dataDir = path.join(ROOT, 'data'), config = loadConf
 
   app.locals.ctx = ctx;
   app.locals.sweep = () => sweepExpired(ctx);
-  app.locals.close = () => db.close();
+  app.locals.close = () => closeDb(db);
+  app.locals.backup = (tag) => backupDb(db, dataDir, tag);
   return app;
 }
 

@@ -199,3 +199,16 @@ test('reports: sales summary, stock levels and attention counters add up', async
   assert.equal((await staff.get('/api/reports/summary?from=bad')).status, 400);
   assert.equal((await anon.get('/api/reports/stock')).status, 401);
 });
+
+test('a re-sent checkout (same client_ref) returns the first order and holds stock once', async () => {
+  const staff2 = await t.login('staff');
+  const item = await seedItem(staff2, { name: 'Dup guard', quantity: 5 });
+  const body = orderBody([{ item_id: item.id, quantity: 2 }], { client_ref: 'checkout-ref-0001' });
+  const a = await t.anon().post('/api/shop/orders', body);
+  const b = await t.anon().post('/api/shop/orders', body);
+  assert.equal(a.status, 201);
+  assert.equal(b.status, 200);
+  assert.equal(b.data.order.number, a.data.order.number);
+  assert.equal(b.data.token, a.data.token);
+  assert.equal((await staff2.get(`/api/items/${item.id}`)).data.quantity, 3);
+});

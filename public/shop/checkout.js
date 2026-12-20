@@ -1,4 +1,8 @@
-import { $, $$, el, api, money, showError } from '/common.js';
+import { $, $$, el, api, money, showError, newRef } from '/common.js';
+
+// One id per checkout: re-sending after a dropped connection returns the same order instead of a second one.
+let checkoutRef = sessionStorage.getItem('checkout-ref') || newRef();
+try { sessionStorage.setItem('checkout-ref', checkoutRef); } catch { /* private mode */ }
 import { getCart, saveCart, followInstruction, orderUrl } from '/shop/lib.js';
 
 let cfg = { methods: [], shipping_fees: {} };
@@ -68,13 +72,14 @@ $('#form').addEventListener('submit', async (e) => {
   btn.disabled = true; btn.textContent = 'Placing order…';
   try {
     const res = await api('/api/shop/orders', { method: 'POST', body: {
-      currency: cart.currency, payment_method: method, fulfilment: fulfilment(),
+      client_ref: checkoutRef, currency: cart.currency, payment_method: method, fulfilment: fulfilment(),
       items: cart.lines.map((l) => ({ item_id: l.item_id, quantity: l.qty })),
       contact: { name: $('#name').value, phone: $('#phone').value, email: $('#email').value },
       shipping: { address: $('#address').value, city: $('#city').value, district: $('#district').value },
       note: $('#note').value,
     } });
     saveCart({ currency: cart.currency, lines: [] });
+    try { sessionStorage.removeItem('checkout-ref'); } catch { /* ignore */ }
     const url = orderUrl(res.order.number, res.token, res.payment_error ? `&pe=${encodeURIComponent(res.payment_error)}` : '');
     followInstruction(res.instruction, url);
   } catch (err) {

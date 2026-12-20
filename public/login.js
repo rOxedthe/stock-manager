@@ -9,12 +9,12 @@ $('#form').addEventListener('submit', async (e) => {
   const btn = $('#go');
   showError($('#error'), '');
   if (!$('#email').value.trim() || !$('#password').value) {
-    showError($('#error'), 'Enter your email and password.');
+    showError($('#error'), 'Enter your username and password.');
     return;
   }
   btn.disabled = true;
   try {
-    const user = await api('/api/auth/login', { method: 'POST', body: { email: $('#email').value, password: $('#password').value } });
+    const user = await api('/api/auth/login', { method: 'POST', body: { username: $('#email').value.trim(), password: $('#password').value } });
     location.href = user.role === 'customer' ? '/shop/' : safeNext;
   } catch (err) {
     showError($('#error'), err.message);

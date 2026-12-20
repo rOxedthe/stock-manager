@@ -1,15 +1,18 @@
 {
-  "name": "Stock Manager",
-  "short_name": "Stock",
-  "description": "Photograph items, scan barcodes and keep track of stock.",
-  "start_url": "/",
+  "id": "/",
+  "name": "Ronin Stock Manager",
+  "short_name": "Ronin Stock",
+  "description": "Ronin stock, orders and sales.",
+  "start_url": "/?source=app",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#111827",
   "theme_color": "#111827",
   "icons": [
-    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
-    { "src": "/icon-180.png", "sizes": "180x180", "type": "image/png" }
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
   ]
 }

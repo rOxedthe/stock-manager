@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111827">
+  <title>Team - Stock Manager</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Ronin Stock">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="topbar">
+    <h1>Team</h1>
+    <nav aria-label="Main" class="nav">
+      <a href="/">Stock</a>
+      <a href="/orders.html">Orders</a>
+      <a href="/reports.html">Reports</a>
+      <a href="/team.html" aria-current="page">Team</a>
+      <button type="button" class="btn ghost" id="signOut">Sign out</button>
+    </nav>
+  </header>
+
+  <main id="main" class="wide">
+    <p id="notAdmin" class="notice" hidden>Only admins can add people or change passwords.</p>
+
+    <section id="addSection" aria-labelledby="h-add" hidden>
+      <h2 id="h-add">Add a person</h2>
+      <form id="addForm" class="card-form" novalidate>
+        <div class="row">
+          <label class="field grow" for="nName">Name <input id="nName" maxlength="100" autocomplete="off" placeholder="Ram Shrestha"></label>
+          <label class="field grow" for="nUser">Username * <input id="nUser" maxlength="30" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="ram"></label>
+        </div>
+        <div class="row">
+          <label class="field grow" for="nPass">Password * (8+ characters) <input id="nPass" type="text" maxlength="200" autocomplete="off"></label>
+          <label class="field grow" for="nRole">Role
+            <select id="nRole"><option value="staff">Staff: stock and orders</option><option value="admin">Admin: also manages the team</option></select>
+          </label>
+        </div>
+        <p id="addError" class="error" role="alert" hidden></p>
+        <button class="btn primary" type="submit" id="addBtn">Add person</button>
+      </form>
+    </section>
+
+    <section aria-labelledby="h-people">
+      <h2 id="h-people">People</h2>
+      <ul id="people" class="people"></ul>
+    </section>
+
+    <section aria-labelledby="h-me">
+      <h2 id="h-me">My password</h2>
+      <form id="pwForm" class="card-form" novalidate>
+        <div class="row">
+          <label class="field grow" for="pwCur">Current password <input id="pwCur" type="password" autocomplete="current-password"></label>
+          <label class="field grow" for="pwNew">New password (8+) <input id="pwNew" type="password" autocomplete="new-password"></label>
+        </div>
+        <p id="pwError" class="error" role="alert" hidden></p>
+        <button class="btn" type="submit">Change my password</button>
+      </form>
+    </section>
+  </main>
+  <script type="module" src="/nav.js"></script>
+  <script type="module" src="/team.js"></script>
+  <script type="module" src="/install.js"></script>
+</body>
+</html>
