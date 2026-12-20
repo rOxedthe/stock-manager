@@ -287,6 +287,22 @@ function setPhotoPreview(src) {
   if (src) { img.src = src; img.hidden = false; } else { img.removeAttribute('src'); img.hidden = true; }
 }
 
+function addVrow(size = '', color = '', qty = 1) {
+  const s = el('input', { placeholder: 'M', maxLength: 40, value: size, ariaLabel: 'Size', className: 'v-size' });
+  const c = el('input', { placeholder: 'Black', maxLength: 40, value: color, ariaLabel: 'Colour', className: 'v-color' });
+  const q = el('input', { type: 'number', min: 0, step: 1, inputMode: 'numeric', value: qty, ariaLabel: 'Quantity', className: 'v-qty' });
+  const x = el('button', { type: 'button', className: 'btn ghost v-del', textContent: '✕', ariaLabel: 'Remove this line' });
+  const row = el('div', { className: 'vrow' }, s, c, q, x);
+  x.addEventListener('click', () => { if ($('#vrows').children.length > 1) row.remove(); else { s.value = ''; c.value = ''; q.value = 1; } });
+  $('#vrows').append(row);
+  return s;
+}
+$('#addVrow').addEventListener('click', () => {
+  const last = [...$('#vrows').children].at(-1);
+  // Keep the colour of the line above: adding M then L in the same colour is the common case.
+  addVrow('', last?.querySelector('.v-color').value ?? '', 1).focus();
+});
+
 function openForm(item = null, prefill = {}) {
   state.editing = item;
   state.photoBlob = null;
@@ -296,8 +312,13 @@ function openForm(item = null, prefill = {}) {
   showError($('#formError'), '');
   $('#barcodeNotice').hidden = true;
   $('#formTitle').textContent = item ? 'Edit item' : state.productId ? 'Add size / colour' : 'New item';
-  // Quantity is changed through stock adjustments once an item exists, so history stays accurate.
-  $('#qtyField').hidden = !!item;
+  // New item: size/colour lines with their own quantity. Editing: one size/colour; quantity changes
+  // go through stock adjustments so history stays accurate.
+  $('#qtyField').hidden = true;
+  $('#variantBuilder').hidden = !!item;
+  $('#singleVariant').hidden = !item;
+  $('#vrows').replaceChildren();
+  if (!item) addVrow(prefill.size ?? '', prefill.color ?? '', prefill.quantity ?? 1);
   const v = { name: '', category: '', size: '', color: '', sku: '', barcode: '', notes: '', quantity: 1, ...(item ?? {}), ...prefill };
   for (const k of ['name', 'category', 'size', 'color', 'sku', 'barcode', 'notes', 'quantity']) $('#' + k).value = v[k] ?? '';
   for (const c of ['NPR', 'USD', 'INR']) $('#price_' + c).value = (item ?? prefill)?.prices?.[c] ?? '';
@@ -364,22 +385,32 @@ $('#form').addEventListener('submit', async (e) => {
       await refresh();
       if (!$('#detailSheet').hidden) renderDetail(await api(`/api/items/${updated.id}`));
     } else {
-      // "S, M, L, XL" in Size creates one variant per size under the same product.
-      const sizes = $('#size').value.split(',').map((x) => x.trim()).filter(Boolean);
-      if (sizes.length > 1 && $('#barcode').value.trim()) throw new Error('A barcode belongs to one size. Clear the barcode, or add sizes one at a time.');
+      // One item per size/colour line, all under the same product.
+      const lines = [...$('#vrows').children].map((r) => ({
+        size: r.querySelector('.v-size').value.trim(), color: r.querySelector('.v-color').value.trim(), qty: r.querySelector('.v-qty').value.trim(),
+      }));
+      const filled = lines.filter((l, i) => l.size || l.color || i === 0);
+      for (const l of filled) {
+        if (l.qty !== '' && !(Number.isInteger(Number(l.qty)) && Number(l.qty) >= 0)) throw new Error('Quantity must be a whole number, 0 or more.');
+      }
+      const seen = new Set();
+      for (const l of filled) {
+        const k = `${l.size.toLowerCase()}|${l.color.toLowerCase()}`;
+        if (seen.has(k)) throw new Error(`"${[l.size, l.color].filter(Boolean).join(' / ') || 'Standard'}" is listed twice.`);
+        seen.add(k);
+      }
+      if (filled.length > 1 && $('#barcode').value.trim()) throw new Error('A barcode belongs to one size/colour. Clear the barcode here and add it on that size later.');
       let productId = state.productId, first = null;
-      for (const [i, size] of (sizes.length > 1 ? sizes : [null]).entries()) {
-        if (size !== null) {
-          fd.set('size', size);
-          fd.set('client_ref', `${state.formRef}-${i}`);
-          if (productId) fd.set('product_id', String(productId));
-        }
+      for (const [i, l] of filled.entries()) {
+        fd.set('size', l.size); fd.set('color', l.color); fd.set('quantity', l.qty || '0');
+        fd.set('client_ref', `${state.formRef}-${i}`);
+        if (productId) fd.set('product_id', String(productId));
         const created = await api('/api/items', { method: 'POST', body: fd }, { retries: 2 });
         productId = productId ?? created.product_id;
         first = first ?? created;
       }
       closeSheet($('#formSheet'));
-      toast(sizes.length > 1 ? `${sizes.length} sizes added` : 'Item added');
+      toast(filled.length > 1 ? `${filled.length} sizes / colours added` : 'Item added');
       await refresh();
       if (!$('#detailSheet').hidden && first) openDetail(first.id);
     }
@@ -460,7 +491,7 @@ $('#editBtn').addEventListener('click', () => openForm(state.current));
 $('#addVariantBtn').addEventListener('click', () => {
   const c = state.current;
   openForm(null, { name: c.name, category: c.category, prices: c.prices, notes: c.notes, product_id: c.product_id, quantity: 1 });
-  $('#size').focus();
+  $('#vrows .v-size').focus();
 });
 $('#deleteProductBtn').addEventListener('click', async () => {
   const c = state.current;
