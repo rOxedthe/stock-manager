@@ -1,70 +1,77 @@
 # Stock Manager
 
-Mobile-first stock manager. Open it on your phone, photograph an item (hoodie, T-shirt, …), scan its barcode or type the details in by hand, and keep track of how many you have.
+Stock, orders, payments and deliveries for a small shop, built to run from a phone.
 
-This is the **base** of the system. Everything here works end to end; see the roadmap for what comes next.
-
-## What works now
-
-- **Take a photo** with the phone's rear camera (or pick one from the gallery). Photos are shrunk on the phone before upload.
-- **Barcode scanning**: live camera scan (EAN/UPC/Code 128/QR and more), or photograph the barcode. If a photo of an item happens to show its barcode, it is filled in automatically.
-- **Manual entry** for anything without a barcode: name, category/type, size, colour, SKU, quantity, notes.
-- **Scan to find**: scanning a known barcode opens the item; an unknown one starts a new item with the barcode pre-filled.
-- **Stock tracking**: +1 / −1 / ± any amount with an optional reason. Every change is stored in a history. Stock can't go below 0.
-- Search, category filter, edit, delete.
-- Installable on the home screen (PWA).
+- **Staff app** (`/`): photograph items, scan barcodes or type details, set prices, adjust stock.
+- **Orders** (`/orders.html`): confirm payments, hand parcels to couriers, track delivery, cancel and refund.
+- **Reports** (`/reports.html`): sales, low stock, COD cash owed by couriers, open problems, AI usage, activity log.
+- **Online shop** (`/shop/`): customers browse, check out, pay and follow their order.
 
 ## Run it
 
-Requires **Node 22.13+** (uses the built-in SQLite, so there is nothing to compile).
+Needs **Node 22.13+** (built-in SQLite: nothing to compile).
 
 ```bash
 npm install
-npm start          # http://localhost:3000
-npm test
+cp .env.example .env        # then edit
+ADMIN_EMAIL=you@example.com ADMIN_PASSWORD='a-long-password' npm start   # first run creates the owner account
+npm test                    # 75 tests, payment providers are simulated
 ```
 
-Data lives in `./data` (SQLite database + `uploads/` photos). Override with `DATA_DIR=/path`. Port with `PORT=…`. Back up that folder.
+More staff accounts: sign in as the owner and use `POST /api/users`, or `npm run create-user -- email password staff`.
+Data (SQLite + photos) lives in `./data`. Back it up. Settings are environment variables: see `.env.example`.
 
-### Using it on a phone (HTTPS needed for the live camera)
+**HTTPS is required** for real use: payment providers send customers back to `PUBLIC_URL`, and phone browsers only allow the live camera scanner on HTTPS. For a quick phone test use a tunnel (`cloudflared tunnel --url http://localhost:3000`); for real use deploy somewhere with HTTPS and a persistent disk. Set `TRUST_PROXY=1` behind a proxy.
 
-Browsers only allow live camera scanning on **HTTPS** (or `localhost`). Taking a photo with the "Take photo" button works over plain HTTP, but the live barcode scanner does not (the app falls back to "photograph the barcode"). Options:
+## Money flow
 
-- **Quick test:** run an HTTPS tunnel to your computer, e.g. `cloudflared tunnel --url http://localhost:3000`, and open the URL it prints on your phone.
-- **Real use:** deploy to any host that gives you HTTPS and a persistent disk for `DATA_DIR` (Fly.io, Railway, a small VPS behind Caddy, …).
+| Method | What happens | Confirmed by |
+| --- | --- | --- |
+| **eSewa** (ePay v2) | Customer is sent to eSewa with a signed form | Our server checks eSewa's signature, then asks eSewa's status API and compares the amount |
+| **Khalti** (ePayment v2) | Customer is sent to Khalti's payment page | Our server calls Khalti's lookup API and compares status and amount |
+| **Fonepay / bank QR** | Customer sees your QR and the exact amount | A staff member presses *Confirm payment received* |
+| **Cash on delivery** | Order is confirmed straight away | Marked paid when the courier delivers it |
+| **Cash (in store)** | Staff-only, for counter sales | Instantly |
 
-Then use *Add to Home Screen* to install it.
+Nothing is marked paid because a URL said so: the redirect only triggers a check with the provider. Stock is reserved when an order is placed and released if the order is cancelled or the payment window passes (30 minutes online, 2 hours for QR). Before cancelling an expired order the server asks the provider whether the customer actually paid. A payment that arrives after cancellation is flagged **refund needed** for staff.
+
+Amounts are stored as whole paisa/cents. Prices are set per currency (NPR, USD, INR); an item is only sold in currencies you gave it a price for. eSewa, Khalti, COD and QR are NPR-only, so USD/INR orders are currently staff-entered (cash).
+
+## Deliveries
+
+Hand an order to a courier from the order screen (courier name, tracking number, charge). Statuses: booked, picked up, in transit, out for delivery, delivered, failed, returned, cancelled. Delivered COD parcels move the cash into **Cash couriers owe you** until you tick *Courier handed over the cash*. A returned parcel can be put back in stock.
+
+Couriers can push status updates: `POST /api/shipments/webhook` with JSON `{"tracking_number": "...", "status": "delivered", "courier": "Pathao"}` and header `X-Signature` = hex HMAC-SHA256 of the raw body using `COURIER_WEBHOOK_SECRET`. Common wording ("Out for delivery", "RTO", "delivery_complete"…) is mapped to our statuses; late updates after a final status are ignored.
+
+## Tracking and reports
+
+- **Activity log** (admin): who changed what and when. Passwords and tokens are never stored in it.
+- **Issues**: server errors, browser errors, payment problems and "Report a problem" messages from customers collapse into counted items staff can resolve.
+- **AI usage**: any AI feature records calls, tokens and cost through `tracker.aiUsage(...)`; the report totals them by feature/model/day. No AI feature exists yet, so it is empty.
+- **Accessibility**: `python3 scripts/ui_flow.py` drives the real screens through a full order on a phone-sized browser, runs axe-core on each one and writes `reports/accessibility.md`. Latest: 0 automated violations across 9 screens.
+
+## Security notes
+
+Passwords are scrypt-hashed; sessions are random tokens (only a hash is stored) in HttpOnly SameSite cookies; sign-in is rate limited; cross-site writes are rejected; customers can only see an order with its secret link or their own login; stock levels are never shown exactly to the public. Rate limits are per process.
 
 ## Layout
 
 ```
-server.js        starts the server
-src/app.js       REST API (Express) + photo upload
-src/db.js        SQLite schema
-public/          the phone UI (plain HTML/CSS/JS, no build step)
-test/            API tests (npm test)
+server.js            start-up, first admin, expiry sweep
+src/app.js           wiring, stock/items API
+src/auth.js          accounts, sessions, roles
+src/orders.js        order creation, stock reservation, cancel, expiry
+src/payments/        providers (eSewa, Khalti, COD, QR, cash) + payment service
+src/shipments.js     shipments, courier webhook, COD
+src/tracking.js      activity log, issues, AI usage
+src/routes/          shop (public) and admin routes
+public/              staff app, orders, reports, login; shop/ is the storefront
+test/                75 API tests;  scripts/ui_flow.py  browser flow + accessibility
 ```
 
-### API
+## Not done yet (be honest before you go live)
 
-| Method | Path | Purpose |
-| --- | --- | --- |
-| GET | `/api/items?q=&category=` | list / search |
-| POST | `/api/items` | create (multipart: fields + optional `photo`) |
-| GET | `/api/items/:id` | item + stock history |
-| PATCH | `/api/items/:id` | edit fields / replace photo |
-| POST | `/api/items/:id/adjust` | `{ "delta": -2, "reason": "Sold" }` |
-| DELETE | `/api/items/:id` | delete |
-| GET | `/api/items/barcode/:code` | look up by barcode |
-| GET | `/api/categories` | distinct categories |
-
-## Not built yet (roadmap)
-
-There is **no login yet**: anyone who can reach the server can read and change stock. Don't expose it publicly until auth is added.
-
-1. Users and login, roles (owner / staff)
-2. Variants (one hoodie → sizes × colours) and multiple locations
-3. Low-stock alerts and reorder levels
-4. Suppliers, purchase orders, sales/orders
-5. Reports and CSV export, printable barcode/QR labels
-6. Auto-identify the item type from the photo
+- **Provider live testing.** eSewa and Khalti are built to their published docs and tested against simulations, not against live accounts. Run a real sandbox payment for each (eSewa test credentials work with `ESEWA_ENV=test`; Khalti needs a sandbox key) before taking money.
+- **Fonepay** direct integration (needs your merchant agreement and its private docs) and **card payments** (provider not chosen). The QR + staff confirmation method covers Fonepay for now.
+- **Courier APIs**: no booking through a courier's own API yet (Pathao, NCM, Upaya...), only manual entry plus the webhook above. Needs each courier's merchant credentials and docs.
+- No SMS/email notifications, no tax/VAT lines, no discounts, no counter-sale screen (the API exists), no customer account pages, single server only (SQLite).

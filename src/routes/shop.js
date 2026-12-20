@@ -21,6 +21,9 @@ export function shopRouter(ctx) {
       currency,
       methods: payments.availableMethods({ currency, total: Number.MAX_SAFE_INTEGER }),
       shipping_fees: config.shippingFees,
+      manual_qr: config.manualQr.enabled
+        ? { label: config.manualQr.label, image_url: config.manualQr.imageUrl, note: config.manualQr.note }
+        : null,
     });
   });
 

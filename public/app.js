@@ -10,6 +10,10 @@ async function api(url, opts) {
     throw new Error('Cannot reach the server. Check your connection.');
   }
   const data = res.status === 204 ? null : await res.json().catch(() => null);
+  if (res.status === 401) {
+    location.href = `/login.html?next=${encodeURIComponent(location.pathname)}`;
+    throw new Error('Please sign in');
+  }
   if (!res.ok) {
     const err = new Error(data?.error || `Request failed (${res.status})`);
     err.status = res.status;
@@ -260,6 +264,8 @@ function openForm(item = null, prefill = {}) {
   $('#qtyField').hidden = !!item;
   const v = { name: '', category: '', size: '', color: '', sku: '', barcode: '', notes: '', quantity: 1, ...(item ?? {}), ...prefill };
   for (const k of ['name', 'category', 'size', 'color', 'sku', 'barcode', 'notes', 'quantity']) $('#' + k).value = v[k] ?? '';
+  for (const c of ['NPR', 'USD', 'INR']) $('#price_' + c).value = item?.prices?.[c] ?? '';
+  $('#active').checked = item ? item.active !== false : true;
   setPhotoPreview(item?.photo_url ?? null);
   openSheet($('#formSheet'));
 }
@@ -306,6 +312,8 @@ $('#form').addEventListener('submit', async (e) => {
   const fd = new FormData();
   for (const k of ['name', 'category', 'size', 'color', 'sku', 'barcode', 'notes']) fd.append(k, $('#' + k).value.trim());
   if (!state.editing) fd.append('quantity', $('#quantity').value || '0');
+  fd.append('prices', JSON.stringify(Object.fromEntries(['NPR', 'USD', 'INR'].map((c) => [c, $('#price_' + c).value.trim() === '' ? null : $('#price_' + c).value]))));
+  fd.append('active', $('#active').checked ? 'true' : 'false');
   if (state.photoBlob) fd.append('photo', state.photoBlob, 'photo.jpg');
 
   const btn = $('#saveBtn');
@@ -340,7 +348,9 @@ $('#addBtn').addEventListener('click', () => openForm());
 function renderDetail(item) {
   state.current = item;
   $('#detailName').textContent = item.name;
-  $('#detailMeta').textContent = [meta(item), item.sku && `SKU ${item.sku}`, item.barcode && `Barcode ${item.barcode}`]
+  const priceText = Object.entries(item.prices ?? {}).map(([c, v]) => `${c} ${v}`).join(', ');
+  $('#detailMeta').textContent = [meta(item), item.sku && `SKU ${item.sku}`, item.barcode && `Barcode ${item.barcode}`,
+    priceText ? `Price ${priceText}` : 'Not for sale online', item.active === false ? 'Hidden from shop' : null]
     .filter(Boolean).join(' · ');
   $('#detailQty').textContent = item.quantity;
   const img = $('#detailPhoto');
@@ -407,6 +417,12 @@ $('#scanBtn').addEventListener('click', () =>
       } else toast(e.message);
     }
   }));
+
+// ---------- sign out ----------
+$('#signOutBtn').addEventListener('click', async () => {
+  await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+  location.href = '/login.html';
+});
 
 // ---------- boot ----------
 refresh();

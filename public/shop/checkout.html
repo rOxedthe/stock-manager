@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111827">
+  <title>Checkout - Shop</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to checkout</a>
+  <header class="shop-top">
+    <h1>Checkout</h1>
+    <nav aria-label="Shop" class="nav"><a href="/shop/">Keep shopping</a></nav>
+  </header>
+  <main id="main" class="narrow">
+    <p id="empty" hidden>Your cart is empty. <a href="/shop/">Browse products</a></p>
+    <div id="content" hidden>
+      <section aria-labelledby="h-cart">
+        <h2 id="h-cart">Your cart</h2>
+        <ul id="lines" class="plain-list stack"></ul>
+        <dl class="kv" id="totals"></dl>
+      </section>
+
+      <form id="form" novalidate>
+        <fieldset class="field-group">
+          <legend>Your details</legend>
+          <label class="field" for="name">Full name <input id="name" autocomplete="name" required maxlength="100"></label>
+          <label class="field" for="phone">Phone number <input id="phone" type="tel" autocomplete="tel" required maxlength="25" inputmode="tel"></label>
+          <label class="field" for="email">Email (optional) <input id="email" type="email" autocomplete="email" maxlength="200"></label>
+        </fieldset>
+
+        <fieldset class="field-group">
+          <legend>How do you want to receive it?</legend>
+          <label class="opt" for="f-delivery"><input type="radio" name="fulfilment" id="f-delivery" value="delivery" checked> Delivery to my address</label>
+          <label class="opt" for="f-pickup"><input type="radio" name="fulfilment" id="f-pickup" value="pickup"> I will pick it up from the shop</label>
+          <div id="addr">
+            <label class="field" for="address">Street address / landmark <input id="address" autocomplete="street-address" maxlength="300"></label>
+            <label class="field" for="city">City <input id="city" autocomplete="address-level2" maxlength="80"></label>
+            <label class="field" for="district">District (optional) <input id="district" maxlength="80"></label>
+          </div>
+          <label class="field" for="note">Note for us (optional) <input id="note" maxlength="500"></label>
+        </fieldset>
+
+        <fieldset class="field-group">
+          <legend>Payment</legend>
+          <div id="methods"></div>
+          <p id="noMethods" class="error" hidden>No payment method is available for this currency yet. Please contact us to order.</p>
+        </fieldset>
+
+        <p id="error" class="error" role="alert" hidden></p>
+        <button class="btn primary block" type="submit" id="place">Place order</button>
+      </form>
+    </div>
+  </main>
+  <script type="module" src="/shop/checkout.js"></script>
+</body>
+</html>

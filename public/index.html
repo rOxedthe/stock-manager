@@ -13,15 +13,24 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
+  <a class="skip" href="#main">Skip to content</a>
   <header class="topbar">
     <h1>Stock</h1>
-    <button id="scanBtn" class="btn ghost" type="button" aria-label="Scan barcode">▥ Scan</button>
+    <nav aria-label="Main" class="nav">
+      <a href="/" aria-current="page">Stock</a>
+      <a href="/orders.html">Orders</a>
+      <a href="/reports.html">Reports</a>
+      <button id="scanBtn" class="btn ghost" type="button">▥ Scan</button>
+      <button id="signOutBtn" class="btn ghost" type="button">Sign out</button>
+    </nav>
   </header>
 
-  <main>
+  <main id="main">
     <div class="search">
+      <label class="sr-only" for="search">Search stock</label>
       <input id="search" type="search" placeholder="Search name, SKU, barcode…" autocomplete="off">
-      <select id="categoryFilter" aria-label="Filter by category"><option value="">All</option></select>
+      <label class="sr-only" for="categoryFilter">Filter by category</label>
+      <select id="categoryFilter"><option value="">All</option></select>
     </div>
     <p id="summary" class="muted"></p>
     <ul id="list" class="list"></ul>
@@ -81,6 +90,15 @@
           <input id="quantity" name="quantity" type="number" inputmode="numeric" min="0" step="1" value="1">
         </label>
       </div>
+      <fieldset class="field-group">
+        <legend>Shop prices <span class="muted">(leave blank to not sell in that currency)</span></legend>
+        <div class="row">
+          <label class="field grow" for="price_NPR">NPR <input id="price_NPR" inputmode="decimal" type="number" min="0" step="0.01"></label>
+          <label class="field grow" for="price_USD">USD <input id="price_USD" inputmode="decimal" type="number" min="0" step="0.01"></label>
+          <label class="field grow" for="price_INR">INR <input id="price_INR" inputmode="decimal" type="number" min="0" step="0.01"></label>
+        </div>
+        <label class="check"><input id="active" type="checkbox" checked> Show in the online shop</label>
+      </fieldset>
       <label class="field">Notes
         <textarea id="notes" name="notes" rows="2" maxlength="2000"></textarea>
       </label>

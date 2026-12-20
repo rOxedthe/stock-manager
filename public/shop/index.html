@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111827">
+  <title>Shop</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to products</a>
+  <header class="shop-top">
+    <h1>Shop</h1>
+    <nav aria-label="Shop" class="nav">
+      <label class="sr-only" for="currency">Currency</label>
+      <select id="currency"></select>
+      <a href="/shop/checkout.html" id="cartLink">Cart (0)</a>
+    </nav>
+  </header>
+  <main id="main">
+    <p id="status" class="muted" role="status">Loading products…</p>
+    <ul id="grid" class="grid"></ul>
+    <p class="muted center"><button type="button" class="btn ghost" id="report">Report a problem</button></p>
+  </main>
+  <script type="module" src="/shop/shop.js"></script>
+</body>
+</html>

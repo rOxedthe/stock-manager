@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111827">
+  <title>Your order - Shop</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to your order</a>
+  <header class="shop-top">
+    <h1>Your order</h1>
+    <nav aria-label="Shop" class="nav"><a href="/shop/">Shop</a></nav>
+  </header>
+  <main id="main" class="narrow">
+    <p id="status" role="status">Loading your order…</p>
+    <div id="content" hidden>
+      <h2 id="number"></h2>
+      <p id="summary"></p>
+      <ol id="timeline" class="timeline" aria-label="Order progress"></ol>
+      <div id="notices"></div>
+      <section id="payBox" class="block" hidden aria-labelledby="h-pay">
+        <h3 id="h-pay">Pay for this order</h3>
+        <div id="qrBox" hidden></div>
+        <form id="payForm"><div id="methods"></div><p id="payError" class="error" role="alert" hidden></p><button class="btn primary block" type="submit" id="payBtn">Pay now</button></form>
+      </section>
+      <section class="block" aria-labelledby="h-items"><h3 id="h-items">Items</h3><ul id="items" class="plain-list"></ul><dl id="totals" class="kv"></dl></section>
+      <section class="block" aria-labelledby="h-del"><h3 id="h-del">Delivery</h3><div id="delivery"></div></section>
+      <button type="button" class="btn danger-outline block" id="cancel" hidden>Cancel this order</button>
+    </div>
+    <p class="muted center"><button type="button" class="btn ghost" id="report">Report a problem</button></p>
+  </main>
+  <script type="module" src="/shop/order.js"></script>
+</body>
+</html>

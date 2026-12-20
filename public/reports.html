@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111827">
+  <title>Reports - Stock Manager</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="topbar">
+    <h1>Reports</h1>
+    <nav aria-label="Main" class="nav">
+      <a href="/">Stock</a>
+      <a href="/orders.html">Orders</a>
+      <a href="/reports.html" aria-current="page">Reports</a>
+      <button type="button" class="btn ghost" id="signOut">Sign out</button>
+    </nav>
+  </header>
+
+  <main id="main" class="wide">
+    <section aria-labelledby="h-attn"><h2 id="h-attn">Needs attention</h2><div id="attention" class="tiles"></div></section>
+    <section aria-labelledby="h-sales">
+      <h2 id="h-sales">Sales</h2>
+      <div class="row">
+        <label class="field grow" for="from">From <input id="from" type="date"></label>
+        <label class="field grow" for="to">To <input id="to" type="date"></label>
+      </div>
+      <div id="sales"></div>
+    </section>
+    <section aria-labelledby="h-stock"><h2 id="h-stock">Stock</h2><div id="stock"></div></section>
+    <section aria-labelledby="h-cod"><h2 id="h-cod">Cash couriers owe you</h2><div id="cod"></div></section>
+    <section aria-labelledby="h-issues"><h2 id="h-issues">Problems and errors</h2><div id="issues"></div></section>
+    <section aria-labelledby="h-ai" id="aiSection" hidden><h2 id="h-ai">AI usage</h2><div id="ai"></div></section>
+    <section aria-labelledby="h-audit" id="auditSection" hidden><h2 id="h-audit">Activity log</h2><div id="audit"></div></section>
+  </main>
+  <script type="module" src="/reports.js"></script>
+</body>
+</html>
