@@ -34,11 +34,14 @@
       <label class="sr-only" for="categoryFilter">Filter by category</label>
       <select id="categoryFilter"><option value="">All</option></select>
     </div>
-    <p id="summary" class="muted"></p>
+    <div class="list-head">
+      <p id="summary" class="muted"></p>
+      <button type="button" class="btn" id="importBtn">⬆ Import from Excel</button>
+    </div>
     <ul id="list" class="list"></ul>
     <div id="empty" class="empty" hidden>
       <p>No items yet.</p>
-      <p class="muted">Tap <strong>+</strong> to photograph your first item.</p>
+      <p class="muted">Tap <strong>+</strong> to add your first item, or <strong>Import from Excel</strong> to add a whole list at once.</p>
     </div>
   </main>
 
@@ -156,6 +159,65 @@
     </div>
   </section>
 
+  <!-- Import from Excel / CSV / pasted table -->
+  <section id="importSheet" class="sheet" hidden aria-modal="true" role="dialog" aria-labelledby="importTitle">
+    <div class="sheet-body">
+      <div class="sheet-head">
+        <button type="button" class="btn ghost" data-close>Close</button>
+        <h2 id="importTitle">Import from Excel</h2>
+        <span></span>
+      </div>
+
+      <ol class="steps">
+        <li>
+          <h3>Get the columns right</h3>
+          <p class="muted">The first row is the headings. Only <strong>Name</strong> is required. One row per size / colour. Rows with the same Name become one product.</p>
+          <p class="cols">Name · Category · Size · Colour · Quantity · Price NPR · Price USD · Price INR · SKU · Barcode · Low stock level · In shop · Notes · Photo</p>
+          <div class="row">
+            <a class="btn" href="/stock-import-template.csv" download>⬇ Download template</a>
+            <button type="button" class="btn" id="copyPrompt">📋 Copy Claude prompt</button>
+          </div>
+          <details class="prompt-box">
+            <summary>Messy list? Let Claude fix it</summary>
+            <p class="muted">Copy this prompt into Claude, then paste or attach your list (Excel, photo of a notebook, WhatsApp text, anything). Claude gives back a table in the exact format. Paste it in step 2 below.</p>
+            <pre id="promptText"></pre>
+          </details>
+        </li>
+        <li>
+          <h3>Add your sheet</h3>
+          <label class="btn block primary">📄 Choose Excel or CSV file
+            <input id="importFile" type="file" accept=".xlsx,.csv,.tsv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" hidden>
+          </label>
+          <p id="importFileName" class="muted center"></p>
+          <label class="field">…or paste the table (from Excel, Google Sheets or Claude)
+            <textarea id="importText" rows="4" placeholder="Name, Size, Colour, Quantity, Price NPR&#10;Ronin Hoodie, M, Black, 5, 3500"></textarea>
+          </label>
+        </li>
+        <li>
+          <h3>Photos <span class="muted">(optional)</span></h3>
+          <p class="muted">Pictures placed inside the Excel sheet are used automatically. Or choose photo files here: each is matched to the row whose <strong>Photo</strong> column (or SKU / barcode) is the file name.</p>
+          <label class="btn block">🖼 Choose photos
+            <input id="importPhotos" type="file" accept="image/*" multiple hidden>
+          </label>
+          <p id="importPhotoCount" class="muted center"></p>
+        </li>
+      </ol>
+
+      <button type="button" class="btn block primary" id="importPreview">Check sheet</button>
+      <p id="importError" class="error" role="alert" hidden></p>
+      <div id="importResult" hidden>
+        <p id="importSummary" class="import-summary"></p>
+        <div class="table-wrap">
+          <table class="import-table">
+            <thead><tr><th>Row</th><th>Name</th><th>Size</th><th>Colour</th><th>Qty</th><th>NPR</th><th>Photo</th><th>Status</th></tr></thead>
+            <tbody id="importRows"></tbody>
+          </table>
+        </div>
+        <button type="button" class="btn block primary" id="importGo" hidden>Add to stock</button>
+      </div>
+    </div>
+  </section>
+
   <!-- Barcode scanner -->
   <section id="scanSheet" class="sheet dark" hidden aria-modal="true" role="dialog" aria-label="Scan barcode">
     <div class="sheet-body">
@@ -183,6 +245,7 @@
   <script src="/vendor/zxing/index.min.js"></script>
   <script type="module" src="/nav.js"></script>
   <script src="/app.js" type="module"></script>
+  <script type="module" src="/import.js"></script>
   <script type="module" src="/install.js"></script>
 </body>
 </html>
