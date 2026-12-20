@@ -61,8 +61,15 @@ export function createOrder({ db, config }, input, { source = 'web', userId = nu
     lines.set(id, (lines.get(id) ?? 0) + qty);
   }
 
+  const clientRef = typeof input.client_ref === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(input.client_ref) ? input.client_ref : null;
   const publicToken = crypto.randomBytes(16).toString('hex');
+  let duplicate = false;
   const id = tx(db, () => {
+    // Same checkout sent twice (connection dropped, customer tapped again): return the first order.
+    if (clientRef) {
+      const prev = db.prepare('SELECT id FROM orders WHERE client_ref = ?').get(clientRef);
+      if (prev) { duplicate = true; return prev.id; }
+    }
     const prepared = [];
     let subtotal = 0;
     for (const [itemId, qty] of lines) {
@@ -100,6 +107,7 @@ export function createOrder({ db, config }, input, { source = 'web', userId = nu
       c.name, c.phone, c.email, c.address, c.city, c.district, c.note, inMinutes(config.pendingOrderMinutes),
     );
     const orderId = Number(info.lastInsertRowid);
+    if (clientRef) db.prepare('UPDATE orders SET client_ref = ? WHERE id = ?').run(clientRef, orderId);
     const number = `ORD-${String(orderId).padStart(6, '0')}`;
     db.prepare('UPDATE orders SET number = ? WHERE id = ?').run(number, orderId);
     for (const l of prepared) {
@@ -111,7 +119,8 @@ export function createOrder({ db, config }, input, { source = 'web', userId = nu
     }
     return orderId;
   });
-  return { id, publicToken };
+  if (duplicate) return { id, publicToken: db.prepare('SELECT public_token FROM orders WHERE id = ?').get(id).public_token, duplicate };
+  return { id, publicToken, duplicate };
 }
 
 /** Return the stock of an order's lines to inventory. Caller must be inside a transaction. */

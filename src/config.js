@@ -28,6 +28,8 @@ export function loadConfig(env = process.env, overrides = {}) {
     pendingOrderMinutes: Number(env.PENDING_ORDER_MINUTES) || 30,
     manualHoldMinutes: Number(env.MANUAL_QR_HOLD_MINUTES) || 120,
     courierWebhookSecret: env.COURIER_WEBHOOK_SECRET || '',
+    // Shared secret between the public Cloudflare Worker and this server (see deploy/worker).
+    proxySecret: env.PROXY_SECRET || '',
 
     esewa: {
       enabled: esewaEnv === 'test' || (esewaEnv === 'live' && !!env.ESEWA_PRODUCT_CODE && !!env.ESEWA_SECRET_KEY),

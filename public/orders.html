@@ -7,6 +7,11 @@
   <title>Orders - Stock Manager</title>
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/styles.css">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Ronin Stock">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -16,6 +21,7 @@
       <a href="/">Stock</a>
       <a href="/orders.html" aria-current="page">Orders</a>
       <a href="/reports.html">Reports</a>
+      <a href="/team.html">Team</a>
       <button type="button" class="btn ghost" id="signOut">Sign out</button>
     </nav>
   </header>
@@ -51,7 +57,9 @@
       <div id="detailBody"></div>
     </div>
   </section>
+  <script type="module" src="/nav.js"></script>
 
   <script type="module" src="/orders.js"></script>
+  <script type="module" src="/install.js"></script>
 </body>
 </html>

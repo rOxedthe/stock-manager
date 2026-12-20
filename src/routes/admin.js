@@ -255,7 +255,7 @@ export function reportsRouter(ctx) {
   r.get('/stock', (req, res) => {
     const threshold = Math.max(0, Math.min(Number(req.query.low) || 3, 1000));
     const items = db.prepare(
-      `SELECT i.id, COALESCE(p.name, i.name) AS name, i.size, i.color, i.sku, i.quantity, i.active
+      `SELECT i.id, COALESCE(p.name, i.name) AS name, i.size, i.color, i.sku, i.quantity, i.active, i.reorder_level
        FROM items i LEFT JOIN products p ON p.id = i.product_id ORDER BY i.quantity, name`,
     ).all();
     const value = db.prepare(
@@ -265,8 +265,57 @@ export function reportsRouter(ctx) {
       threshold,
       total_units: items.reduce((n, i) => n + i.quantity, 0),
       out_of_stock: items.filter((i) => i.quantity === 0),
-      low_stock: items.filter((i) => i.quantity > 0 && i.quantity <= threshold),
+      low_stock: items.filter((i) => i.quantity > 0 && i.quantity <= (i.reorder_level || threshold)),
       retail_value_npr: toMajor(value),
+    });
+  });
+
+  // Daily series for the dashboard charts, grouped by local (Nepal, UTC+5:45) day. Every day in the
+  // range is present, zero-filled, so charts never skip a day.
+  r.get('/timeseries', (req, res) => {
+    const days = Math.max(7, Math.min(Number(req.query.days) || 30, 365));
+    const offsetMin = Number(process.env.TZ_OFFSET_MINUTES ?? 345);
+    const shift = `'${offsetMin >= 0 ? '+' : '-'}${Math.abs(offsetMin)} minutes'`;
+    const localDay = (col) => `substr(datetime(${col}, ${shift}), 1, 10)`;
+    const todayLocal = new Date(Date.now() + offsetMin * 60_000).toISOString().slice(0, 10);
+    const keys = [];
+    for (let i = days - 1; i >= 0; i--) keys.push(new Date(Date.parse(todayLocal) - i * 864e5).toISOString().slice(0, 10));
+    const from = keys[0];
+    const sales = db.prepare(
+      `SELECT ${localDay('created_at')} d, COUNT(*) orders,
+              SUM(CASE WHEN currency = 'NPR' THEN total ELSE 0 END) npr
+       FROM orders WHERE status NOT IN ('cancelled') AND ${localDay('created_at')} >= ? GROUP BY d`,
+    ).all(from);
+    const moves = db.prepare(
+      `SELECT ${localDay('created_at')} d,
+              SUM(CASE WHEN delta > 0 THEN delta ELSE 0 END) units_in,
+              SUM(CASE WHEN delta < 0 THEN -delta ELSE 0 END) units_out
+       FROM stock_movements WHERE ${localDay('created_at')} >= ? GROUP BY d`,
+    ).all(from);
+    const sMap = new Map(sales.map((r) => [r.d, r]));
+    const mMap = new Map(moves.map((r) => [r.d, r]));
+    const byCategory = db.prepare(
+      `SELECT CASE WHEN TRIM(category) = '' THEN 'Uncategorised' ELSE category END AS category,
+              SUM(quantity) units, COUNT(*) items
+       FROM items GROUP BY 1 ORDER BY units DESC`,
+    ).all();
+    const totals = db.prepare(
+      `SELECT COUNT(*) items, COALESCE(SUM(quantity),0) units,
+              SUM(CASE WHEN quantity = 0 THEN 1 ELSE 0 END) out_of_stock,
+              SUM(CASE WHEN quantity > 0 AND quantity <= CASE WHEN reorder_level > 0 THEN reorder_level ELSE 3 END THEN 1 ELSE 0 END) low_stock
+       FROM items`,
+    ).get();
+    res.json({
+      days: keys.map((d) => ({
+        date: d,
+        orders: sMap.get(d)?.orders ?? 0,
+        sales_npr: sMap.get(d)?.npr ?? 0,
+        units_in: mMap.get(d)?.units_in ?? 0,
+        units_out: mMap.get(d)?.units_out ?? 0,
+      })),
+      by_category: byCategory,
+      totals: { ...totals, out_of_stock: totals.out_of_stock ?? 0, low_stock: totals.low_stock ?? 0 },
+      generated_at: new Date().toISOString(),
     });
   });
 

@@ -209,6 +209,41 @@ const V3 = `
   CREATE INDEX idx_ai_usage_at ON ai_usage(at DESC);
 `;
 
+// v4: safe retries and reorder levels.
+// client_ref is a random id the app sends with a create/adjust. If the phone's connection drops and the
+// request is sent again, the server sees the same client_ref and returns the first result instead of
+// saving it twice (no duplicate items, no double-counted stock, no duplicate orders).
+const V4 = `
+  ALTER TABLE items ADD COLUMN reorder_level INTEGER NOT NULL DEFAULT 0 CHECK (reorder_level >= 0);
+  ALTER TABLE items ADD COLUMN client_ref TEXT;
+  CREATE UNIQUE INDEX idx_items_client_ref ON items(client_ref) WHERE client_ref IS NOT NULL;
+  ALTER TABLE stock_movements ADD COLUMN client_ref TEXT;
+  CREATE UNIQUE INDEX idx_movements_client_ref ON stock_movements(client_ref) WHERE client_ref IS NOT NULL;
+  ALTER TABLE orders ADD COLUMN client_ref TEXT;
+  CREATE UNIQUE INDEX idx_orders_client_ref ON orders(client_ref) WHERE client_ref IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS idx_movements_created ON stock_movements(created_at);
+  CREATE INDEX IF NOT EXISTS idx_orders_created ON orders(created_at);
+`;
+
+// v5: staff sign in with a username (email optional for staff; a placeholder keeps the column unique).
+const V5 = `
+  ALTER TABLE users ADD COLUMN username TEXT COLLATE NOCASE;
+  CREATE UNIQUE INDEX idx_users_username ON users(username) WHERE username IS NOT NULL;
+  UPDATE users SET username = 'admin' WHERE id = (SELECT MIN(id) FROM users WHERE role = 'admin');
+`;
+
+function migrate(db, sql, version) {
+  db.exec('BEGIN');
+  try {
+    db.exec(sql);
+    db.exec(`PRAGMA user_version = ${version}`);
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}
+
 function migrateV3(db) {
   db.exec('BEGIN');
   try {
@@ -241,13 +276,52 @@ function migrateV2(db) {
   }
 }
 
+export const DB_FILE = 'stock.db';
+
 export function openDb(dataDir) {
   fs.mkdirSync(dataDir, { recursive: true });
-  const db = new DatabaseSync(path.join(dataDir, 'stock.db'));
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+  const file = path.join(dataDir, DB_FILE);
+  const existed = fs.existsSync(file);
+  const db = new DatabaseSync(file);
+  // WAL + synchronous=FULL: every committed write is on disk before we answer, so a crash or
+  // power cut can lose at most the request in flight, never corrupt or half-save earlier data.
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+  if (existed) {
+    const res = db.prepare('PRAGMA quick_check').all().map((r) => Object.values(r)[0]);
+    if (res.length !== 1 || res[0] !== 'ok') {
+      db.close();
+      throw new Error(`Database ${file} failed its integrity check (${res.slice(0, 3).join('; ')}). ` +
+        'Restore the newest file from the backups folder (stop the app, copy it over stock.db, delete stock.db-wal and stock.db-shm).');
+    }
+    // Snapshot before upgrading the schema, so an upgrade can always be undone.
+    const { user_version: v } = db.prepare('PRAGMA user_version').get();
+    if (v < 5) backupDb(db, dataDir, `pre-v${v + 1}`);
+  }
   const { user_version: version } = db.prepare('PRAGMA user_version').get();
   if (version < 1) db.exec(V1);
   if (version < 2) migrateV2(db);
   if (version < 3) migrateV3(db);
+  if (version < 4) migrate(db, V4, 4);
+  if (version < 5) migrate(db, V5, 5);
   return db;
+}
+
+/**
+ * Consistent online copy of the database (safe while the app is running) into dataDir/backups.
+ * Keeps the newest `keep` automatic backups.
+ */
+export function backupDb(db, dataDir, tag = 'auto', keep = 14) {
+  const dir = path.join(dataDir, 'backups');
+  fs.mkdirSync(dir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const target = path.join(dir, `stock-${stamp}-${tag}.db`);
+  db.exec(`VACUUM INTO '${target.replace(/'/g, "''")}'`);
+  const autos = fs.readdirSync(dir).filter((f) => /^stock-.*-auto\.db$/.test(f)).sort();
+  for (const f of autos.slice(0, Math.max(0, autos.length - keep))) fs.rmSync(path.join(dir, f), { force: true });
+  return target;
+}
+
+export function closeDb(db) {
+  try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch { /* closing anyway */ }
+  db.close();
 }

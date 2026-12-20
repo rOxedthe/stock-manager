@@ -2,12 +2,19 @@
 const $ = (s) => document.querySelector(s);
 
 // ---------- helpers ----------
-async function api(url, opts) {
+const newRef = () => [...crypto.getRandomValues(new Uint8Array(16))].map((x) => x.toString(16).padStart(2, '0')).join('');
+
+async function api(url, opts = {}, { retries = 0 } = {}) {
   let res;
-  try {
-    res = await fetch(url, opts);
-  } catch {
-    throw new Error('Cannot reach the server. Check your connection.');
+  for (let attempt = 0; ; attempt++) {
+    try {
+      res = await fetch(url, opts);
+      break;
+    } catch {
+      // Only requests carrying a client_ref are retried: the server applies them at most once.
+      if (attempt >= retries) throw new Error('Cannot reach the server. Check your connection and tap again: it will not be saved twice.');
+      await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+    }
   }
   const data = res.status === 204 ? null : await res.json().catch(() => null);
   if (res.status === 401) {
@@ -202,6 +209,32 @@ function el(tag, props = {}, ...kids) {
   return n;
 }
 
+async function renderKpis() {
+  try {
+    const r = await fetch('/api/reports/timeseries?days=7').then((x) => x.json());
+    const t = r.totals;
+    const kpi = (label, value, sub, cls = '') => {
+      const d = document.createElement('div');
+      d.className = `kpi ${cls}`;
+      d.innerHTML = '<small></small><strong></strong><span></span>';
+      d.querySelector('small').textContent = label; d.querySelector('strong').textContent = value; d.querySelector('span').textContent = sub;
+      return d;
+    };
+    const weekOut = r.days.reduce((n, d) => n + d.units_out, 0);
+    $('#kpis').replaceChildren(
+      kpi('Products', String(t.items), 'sizes & colours counted separately'),
+      kpi('Units in stock', String(t.units).replace(/\B(?=(\d{3})+(?!\d))/g, ','), `${weekOut} went out in the last 7 days`),
+      kpi('Running low', String(t.low_stock), 'at or below their warning level', t.low_stock ? 'warn' : ''),
+      kpi('Out of stock', String(t.out_of_stock), 'need restocking', t.out_of_stock ? 'bad' : ''));
+  } catch { /* stats are a bonus; the list still works */ }
+}
+
+// Live: refresh when anyone changes stock or orders.
+try {
+  const es = new EventSource('/api/events');
+  es.addEventListener('change', () => { clearTimeout(window.__liveT); window.__liveT = setTimeout(() => { loadItems(); }, 400); });
+} catch { /* older browser: manual refresh */ }
+
 function renderList() {
   const list = $('#list');
   list.replaceChildren();
@@ -217,6 +250,7 @@ function renderList() {
     list.append(el('li', {}, card));
   }
   const total = state.items.reduce((n, i) => n + i.quantity, 0);
+  renderKpis();
   $('#summary').textContent = state.items.length
     ? `${state.items.length} item${state.items.length === 1 ? '' : 's'} · ${total} unit${total === 1 ? '' : 's'} in stock` : '';
   $('#empty').hidden = state.items.length > 0 || !!$('#search').value || !!$('#categoryFilter').value;
@@ -256,6 +290,7 @@ function setPhotoPreview(src) {
 function openForm(item = null, prefill = {}) {
   state.editing = item;
   state.photoBlob = null;
+  state.formRef = newRef();
   $('#form').reset();
   showError($('#formError'), '');
   $('#barcodeNotice').hidden = true;
@@ -311,7 +346,7 @@ $('#form').addEventListener('submit', async (e) => {
 
   const fd = new FormData();
   for (const k of ['name', 'category', 'size', 'color', 'sku', 'barcode', 'notes']) fd.append(k, $('#' + k).value.trim());
-  if (!state.editing) fd.append('quantity', $('#quantity').value || '0');
+  if (!state.editing) { fd.append('quantity', $('#quantity').value || '0'); fd.append('client_ref', state.formRef); }
   fd.append('prices', JSON.stringify(Object.fromEntries(['NPR', 'USD', 'INR'].map((c) => [c, $('#price_' + c).value.trim() === '' ? null : $('#price_' + c).value]))));
   fd.append('active', $('#active').checked ? 'true' : 'false');
   if (state.photoBlob) fd.append('photo', state.photoBlob, 'photo.jpg');
@@ -327,7 +362,7 @@ $('#form').addEventListener('submit', async (e) => {
       await refresh();
       if (!$('#detailSheet').hidden) renderDetail(await api(`/api/items/${updated.id}`));
     } else {
-      await api('/api/items', { method: 'POST', body: fd });
+      await api('/api/items', { method: 'POST', body: fd }, { retries: 2 });
       closeSheet($('#formSheet'));
       toast('Item added');
       await refresh();
@@ -378,8 +413,8 @@ async function adjust(delta, reason = '') {
   showError($('#detailError'), '');
   try {
     await api(`/api/items/${state.current.id}/adjust`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ delta, reason }),
-    });
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ delta, reason, client_ref: newRef() }),
+    }, { retries: 2 });
     renderDetail(await api(`/api/items/${state.current.id}`));
     loadItems();
   } catch (e) { showError($('#detailError'), e.message); }

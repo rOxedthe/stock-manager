@@ -17,7 +17,9 @@ function productCard(p) {
 
   const select = el('select', { id });
   for (const v of p.variants) select.append(el('option', { value: v.id, disabled: !v.in_stock, textContent: `${v.label} · ${money(v.price, currency)}${v.in_stock ? '' : ' (sold out)'}` }));
-  if (inStock.length) select.value = String(inStock[0].id);
+  // Pick the first available option; if all are sold out, still show one (a blank box looks broken).
+  select.value = String((inStock[0] ?? p.variants[0]).id);
+  if (!inStock.length) select.disabled = true;
 
   const qtyId = `q${p.id}`;
   const qty = el('input', { id: qtyId, type: 'number', min: 1, max: 20, step: 1, value: 1, inputMode: 'numeric' });
@@ -39,7 +41,8 @@ function productCard(p) {
       el('h2', { textContent: p.name }),
       p.description ? el('p', { className: 'muted', textContent: p.description }) : null,
       el('div', { className: 'price', textContent: p.variants.length > 1 ? `From ${money(cheapest, currency)}` : money(cheapest, currency) }),
-      el('label', { htmlFor: id, className: 'field-label', textContent: p.variants.length > 1 ? 'Size / colour' : 'Option' }), select,
+      p.variants.length > 1 ? [el('label', { htmlFor: id, className: 'field-label', textContent: 'Size / colour' }), select]
+        : [el('p', { className: 'muted', textContent: p.variants[0].label === 'Standard' ? 'One size' : p.variants[0].label }), Object.assign(select, { hidden: true })],
       el('label', { htmlFor: qtyId, className: 'field-label', textContent: 'Quantity' }), qty,
       add));
 }

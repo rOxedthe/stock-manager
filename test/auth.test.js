@@ -110,3 +110,21 @@ test('repeated failed logins are rate limited', async () => {
   for (let i = 0; i < 10; i++) last = await c.post('/api/auth/login', { email: 'ratelimit@test.local', password: 'bad-bad-bad' });
   assert.equal(last.status, 429);
 });
+
+test('admin adds staff with a username; they sign in with username + password', async () => {
+  const admin = await t.login('admin');
+  const r = await admin.post('/api/users', { name: 'Ram', username: 'Ram.Shop', password: 'counter-pass-1', role: 'staff' });
+  assert.equal(r.status, 201);
+  assert.equal(r.data.username, 'ram.shop');
+  assert.equal(r.data.email, '');
+  assert.equal((await admin.post('/api/users', { username: 'ram.shop', password: 'another-pass-1', role: 'staff' })).status, 409);
+  assert.equal((await admin.post('/api/users', { username: 'a b', password: 'another-pass-1', role: 'staff' })).status, 400);
+  const c = t.anon();
+  assert.equal((await c.post('/api/auth/login', { username: 'RAM.SHOP', password: 'counter-pass-1' })).status, 200);
+  assert.equal((await c.get('/api/items')).status, 200);
+  assert.equal((await t.anon().post('/api/auth/login', { username: 'ram.shop', password: 'wrong-pass-123' })).status, 401);
+  // Admin changes the password: old one stops working.
+  await admin.patch(`/api/users/${r.data.id}`, { password: 'new-counter-pass' });
+  assert.equal((await t.anon().post('/api/auth/login', { username: 'ram.shop', password: 'counter-pass-1' })).status, 401);
+  assert.equal((await t.anon().post('/api/auth/login', { username: 'ram.shop', password: 'new-counter-pass' })).status, 200);
+});

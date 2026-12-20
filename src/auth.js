@@ -37,22 +37,37 @@ function checkEmail(email) {
   return e;
 }
 
+const PLACEHOLDER_DOMAIN = '@staff.invalid';
 export function publicUser(u) {
-  return u && { id: u.id, email: u.email, name: u.name, phone: u.phone, role: u.role, active: !!u.active };
+  return u && {
+    id: u.id, username: u.username ?? null, email: String(u.email).endsWith(PLACEHOLDER_DOMAIN) ? '' : u.email,
+    name: u.name, phone: u.phone, role: u.role, active: !!u.active,
+  };
 }
 
-export async function createUser(db, { email, name = '', phone = '', password, role }) {
-  const e = checkEmail(email);
-  checkPassword(password);
+const USERNAME_RE = /^[a-z0-9][a-z0-9._-]{2,29}$/i;
+export function checkUsername(v) {
+  const u = str(v, 30).toLowerCase();
+  if (!USERNAME_RE.test(u)) throw new HttpError(400, 'Username: 3-30 letters, numbers, dots, dashes or underscores');
+  return u;
+}
+
+export async function createUser(db, { email, username, name = '', phone = '', password, role }) {
   if (!['admin', 'staff', 'customer'].includes(role)) throw new HttpError(400, 'Invalid role');
+  const uname = username ? checkUsername(username) : null;
+  if (role !== 'customer' && !uname && !email) throw new HttpError(400, 'Choose a username');
+  // Staff may have no email: a unique placeholder fills the required column and is never shown.
+  const e = email ? checkEmail(email) : `${uname}${PLACEHOLDER_DOMAIN}`;
+  checkPassword(password);
   try {
     const info = db
-      .prepare('INSERT INTO users (email, name, phone, password_hash, role) VALUES (?, ?, ?, ?, ?)')
-      .run(e, str(name, 100), str(phone, 30), await hashPassword(password), role);
+      .prepare('INSERT INTO users (email, username, name, phone, password_hash, role) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(e, uname, str(name, 100), str(phone, 30), await hashPassword(password), role);
     return db.prepare('SELECT * FROM users WHERE id = ?').get(Number(info.lastInsertRowid));
   } catch (err) {
+    if (/UNIQUE constraint failed: users\.username/.test(err?.message ?? '')) throw new HttpError(409, 'That username is taken');
     if (/UNIQUE constraint failed: users\.email/.test(err?.message ?? '')) {
-      throw new HttpError(409, 'An account with this email already exists');
+      throw new HttpError(409, uname && !email ? 'That username is taken' : 'An account with this email already exists');
     }
     throw err;
   }
@@ -113,7 +128,7 @@ export function authRouter({ db, config, audit }) {
   const r = express.Router();
   const loginLimit = rateLimit({
     windowMs: 15 * 60_000, max: 8,
-    key: (req) => `${req.ip}|${str(req.body?.email, 200).toLowerCase()}`,
+    key: (req) => `${req.ip}|${str(req.body?.username ?? req.body?.email, 200).toLowerCase()}`,
   });
   const registerLimit = rateLimit({ windowMs: 60 * 60_000, max: 10 });
 
@@ -127,11 +142,12 @@ export function authRouter({ db, config, audit }) {
   }
 
   r.post('/login', loginLimit, wrap(async (req, res) => {
-    const email = str(req.body?.email, 200).toLowerCase();
+    // "email" field accepts a username or an email address.
+    const login = str(req.body?.username ?? req.body?.email, 200).toLowerCase();
     const password = typeof req.body?.password === 'string' ? req.body.password.slice(0, 200) : '';
-    const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+    const user = db.prepare('SELECT * FROM users WHERE username = ? OR email = ? ORDER BY username IS NULL LIMIT 1').get(login, login);
     const ok = await verifyPassword(password, user?.password_hash ?? DUMMY_HASH);
-    if (!user || !ok || !user.active) throw new HttpError(401, 'Invalid email or password');
+    if (!user || !ok || !user.active) throw new HttpError(401, 'Wrong username or password');
     loginLimit.clear(req);
     await startSession(res, user.id);
     audit?.(req, 'auth.login', 'user', user.id, {}, user);
@@ -178,7 +194,7 @@ export function usersRouter({ db, audit }) {
   r.use(requireAdmin);
 
   r.get('/', (_req, res) => {
-    res.json(db.prepare('SELECT id, email, name, phone, role, active, created_at FROM users ORDER BY id').all());
+    res.json(db.prepare('SELECT * FROM users ORDER BY role, name, id').all().map((u) => ({ ...publicUser(u), created_at: u.created_at })));
   });
 
   r.post('/', wrap(async (req, res) => {
@@ -199,6 +215,11 @@ export function usersRouter({ db, audit }) {
     }
     if (req.body?.active !== undefined) { sets.push('active = ?'); vals.push(req.body.active ? 1 : 0); }
     if (req.body?.name !== undefined) { sets.push('name = ?'); vals.push(str(req.body.name, 100)); }
+    if (req.body?.username !== undefined) {
+      const taken = db.prepare('SELECT id FROM users WHERE username = ? AND id <> ?').get(checkUsername(req.body.username), id);
+      if (taken) throw new HttpError(409, 'That username is taken');
+      sets.push('username = ?'); vals.push(checkUsername(req.body.username));
+    }
     if (req.body?.password !== undefined) {
       checkPassword(req.body.password);
       sets.push('password_hash = ?'); vals.push(await hashPassword(req.body.password));
