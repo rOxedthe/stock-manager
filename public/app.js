@@ -222,7 +222,7 @@ async function renderKpis() {
     };
     const weekOut = r.days.reduce((n, d) => n + d.units_out, 0);
     $('#kpis').replaceChildren(
-      kpi('Products', String(t.items), 'sizes & colours counted separately'),
+      kpi('Stock items', String(t.items), 'each size & colour counts as one'),
       kpi('Units in stock', String(t.units).replace(/\B(?=(\d{3})+(?!\d))/g, ','), `${weekOut} went out in the last 7 days`),
       kpi('Running low', String(t.low_stock), 'at or below their warning level', t.low_stock ? 'warn' : ''),
       kpi('Out of stock', String(t.out_of_stock), 'need restocking', t.out_of_stock ? 'bad' : ''));
@@ -291,15 +291,16 @@ function openForm(item = null, prefill = {}) {
   state.editing = item;
   state.photoBlob = null;
   state.formRef = newRef();
+  state.productId = prefill.product_id ?? null; // set when adding a size/colour to an existing product
   $('#form').reset();
   showError($('#formError'), '');
   $('#barcodeNotice').hidden = true;
-  $('#formTitle').textContent = item ? 'Edit item' : 'New item';
+  $('#formTitle').textContent = item ? 'Edit item' : state.productId ? 'Add size / colour' : 'New item';
   // Quantity is changed through stock adjustments once an item exists, so history stays accurate.
   $('#qtyField').hidden = !!item;
   const v = { name: '', category: '', size: '', color: '', sku: '', barcode: '', notes: '', quantity: 1, ...(item ?? {}), ...prefill };
   for (const k of ['name', 'category', 'size', 'color', 'sku', 'barcode', 'notes', 'quantity']) $('#' + k).value = v[k] ?? '';
-  for (const c of ['NPR', 'USD', 'INR']) $('#price_' + c).value = item?.prices?.[c] ?? '';
+  for (const c of ['NPR', 'USD', 'INR']) $('#price_' + c).value = (item ?? prefill)?.prices?.[c] ?? '';
   $('#active').checked = item ? item.active !== false : true;
   setPhotoPreview(item?.photo_url ?? null);
   openSheet($('#formSheet'));
@@ -350,6 +351,7 @@ $('#form').addEventListener('submit', async (e) => {
   fd.append('prices', JSON.stringify(Object.fromEntries(['NPR', 'USD', 'INR'].map((c) => [c, $('#price_' + c).value.trim() === '' ? null : $('#price_' + c).value]))));
   fd.append('active', $('#active').checked ? 'true' : 'false');
   if (state.photoBlob) fd.append('photo', state.photoBlob, 'photo.jpg');
+  if (!state.editing && state.productId) fd.append('product_id', String(state.productId));
 
   const btn = $('#saveBtn');
   btn.disabled = true;
@@ -362,10 +364,24 @@ $('#form').addEventListener('submit', async (e) => {
       await refresh();
       if (!$('#detailSheet').hidden) renderDetail(await api(`/api/items/${updated.id}`));
     } else {
-      await api('/api/items', { method: 'POST', body: fd }, { retries: 2 });
+      // "S, M, L, XL" in Size creates one variant per size under the same product.
+      const sizes = $('#size').value.split(',').map((x) => x.trim()).filter(Boolean);
+      if (sizes.length > 1 && $('#barcode').value.trim()) throw new Error('A barcode belongs to one size. Clear the barcode, or add sizes one at a time.');
+      let productId = state.productId, first = null;
+      for (const [i, size] of (sizes.length > 1 ? sizes : [null]).entries()) {
+        if (size !== null) {
+          fd.set('size', size);
+          fd.set('client_ref', `${state.formRef}-${i}`);
+          if (productId) fd.set('product_id', String(productId));
+        }
+        const created = await api('/api/items', { method: 'POST', body: fd }, { retries: 2 });
+        productId = productId ?? created.product_id;
+        first = first ?? created;
+      }
       closeSheet($('#formSheet'));
-      toast('Item added');
+      toast(sizes.length > 1 ? `${sizes.length} sizes added` : 'Item added');
       await refresh();
+      if (!$('#detailSheet').hidden && first) openDetail(first.id);
     }
   } catch (err) {
     showError($('#formError'), err.message);
@@ -392,6 +408,18 @@ function renderDetail(item) {
   img.hidden = !item.photo_url;
   if (item.photo_url) img.src = item.photo_url;
   $('#detailNoPhoto').hidden = !!item.photo_url;
+  // All sizes/colours of this product.
+  const vs = item.variants ?? [];
+  $('#variants').replaceChildren(...vs.map((v) => {
+    const label = [v.size, v.color].filter(Boolean).join(' · ') || 'Standard';
+    const b = el('button', { type: 'button', className: 'variant' + (v.id === item.id ? ' current' : '') },
+      el('span', { textContent: label }),
+      el('span', { className: `badge ${v.quantity === 0 ? 'out' : v.quantity <= 3 ? 'low' : ''}`, textContent: String(v.quantity) }));
+    if (v.id !== item.id) b.addEventListener('click', () => openDetail(v.id));
+    return el('li', {}, b);
+  }));
+  $('#deleteProductBtn').hidden = vs.length < 2;
+  $('#deleteProductBtn').textContent = `Delete whole product (all ${vs.length} sizes / colours)`;
   $('#history').replaceChildren(...(item.movements ?? []).map((m) =>
     el('li', {},
       el('span', { textContent: m.reason || (m.delta > 0 ? 'Stock added' : 'Stock removed') }),
@@ -429,8 +457,26 @@ $('#applyAdjust').addEventListener('click', async () => {
   $('#adjustAmount').value = ''; $('#adjustReason').value = '';
 });
 $('#editBtn').addEventListener('click', () => openForm(state.current));
+$('#addVariantBtn').addEventListener('click', () => {
+  const c = state.current;
+  openForm(null, { name: c.name, category: c.category, prices: c.prices, notes: c.notes, product_id: c.product_id, quantity: 1 });
+  $('#size').focus();
+});
+$('#deleteProductBtn').addEventListener('click', async () => {
+  const c = state.current;
+  const n = (c.variants ?? []).length;
+  if (!confirm(`Delete "${c.name}" completely: all ${n} sizes / colours and their stock history? This cannot be undone.`)) return;
+  try {
+    await api(`/api/products/${c.product_id}`, { method: 'DELETE' });
+    closeSheet($('#detailSheet'));
+    toast('Product deleted');
+    refresh();
+  } catch (e) { showError($('#detailError'), e.message); }
+});
 $('#deleteBtn').addEventListener('click', async () => {
-  if (!confirm(`Delete "${state.current.name}"? This cannot be undone.`)) return;
+  const c = state.current;
+  const label = [c.size, c.color].filter(Boolean).join(' / ');
+  if (!confirm(`Delete "${c.name}${label ? ` (${label})` : ''}"? This cannot be undone.`)) return;
   try {
     await api(`/api/items/${state.current.id}`, { method: 'DELETE' });
     closeSheet($('#detailSheet'));

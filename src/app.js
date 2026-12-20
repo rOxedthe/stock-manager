@@ -242,7 +242,11 @@ export function createApp({ dataDir = path.join(ROOT, 'data'), config = loadConf
     const row = getItem.get(parseId(req.params.id));
     if (!row) throw new HttpError(404, 'Item not found');
     const movements = db.prepare('SELECT id, delta, reason, created_at FROM stock_movements WHERE item_id = ? ORDER BY id DESC LIMIT 50').all(row.id);
-    res.json({ ...present(row), movements });
+    // Every size/colour of the same product, so the app can show and manage them together.
+    const variants = row.product_id
+      ? db.prepare('SELECT id, size, color, quantity, active FROM items WHERE product_id = ? ORDER BY size, color, id').all(row.product_id)
+      : [];
+    res.json({ ...present(row), movements, variants: variants.map((v) => ({ ...v, active: !!v.active })) });
   });
 
   stock.post('/items', upload.single('photo'), (req, res) => {
@@ -367,6 +371,27 @@ export function createApp({ dataDir = path.join(ROOT, 'data'), config = loadConf
     db.prepare('DELETE FROM items WHERE id = ?').run(id);
     removePhoto(existing.photo);
     audit(req, 'item.delete', 'item', id, { name: existing.name });
+    res.status(204).end();
+  });
+
+  // Delete a whole product: every size/colour of it, in one transaction.
+  stock.delete('/products/:id', (req, res) => {
+    const id = parseId(req.params.id);
+    const items = db.prepare('SELECT * FROM items WHERE product_id = ?').all(id);
+    if (!items.length && !db.prepare('SELECT 1 FROM products WHERE id = ?').get(id)) throw new HttpError(404, 'Product not found');
+    const open = db.prepare(
+      `SELECT o.number FROM order_items oi JOIN orders o ON o.id = oi.order_id JOIN items i ON i.id = oi.item_id
+       WHERE i.product_id = ? AND o.status IN ('pending','confirmed','packed','shipped') LIMIT 1`,
+    ).get(id);
+    if (open) throw new HttpError(409, `This product is on open order ${open.number}. Finish or cancel that order first, or hide it from the shop instead.`);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare('DELETE FROM items WHERE product_id = ?').run(id);
+      db.prepare('DELETE FROM products WHERE id = ?').run(id);
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+    for (const it of items) removePhoto(it.photo);
+    audit(req, 'product.delete', 'product', id, { items: items.length, name: items[0]?.name });
     res.status(204).end();
   });
 

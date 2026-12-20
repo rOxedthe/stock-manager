@@ -176,3 +176,15 @@ test('an item on an open order cannot be deleted', async () => {
   assert.equal(o.status, 201);
   assert.equal((await staff.del(`/api/items/${item.id}`)).status, 409);
 });
+
+test('sizes/colours share a product; item detail lists them; whole product can be deleted', async () => {
+  const a = await staff.raw('POST', '/api/items', form({ name: 'Var hoodie', size: 'M', color: 'Black', quantity: '3' }));
+  const b = await staff.raw('POST', '/api/items', form({ name: 'Var hoodie', size: 'L', color: 'Black', quantity: '1', product_id: String(a.data.product_id) }));
+  assert.equal(b.data.product_id, a.data.product_id);
+  const d = (await staff.get(`/api/items/${a.data.id}`)).data;
+  assert.deepEqual(d.variants.map((v) => [v.size, v.quantity]).sort(), [['L', 1], ['M', 3]]);
+  assert.equal((await staff.del(`/api/products/${a.data.product_id}`)).status, 204);
+  assert.equal((await staff.get(`/api/items/${a.data.id}`)).status, 404);
+  assert.equal((await staff.get(`/api/items/${b.data.id}`)).status, 404);
+  assert.equal((await staff.del(`/api/products/${a.data.product_id}`)).status, 404);
+});
