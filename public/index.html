@@ -83,7 +83,7 @@
         <datalist id="categoryList"></datalist>
       </label>
       <div class="row">
-        <label class="field grow">Size <input id="size" name="size" maxlength="40" placeholder="M"></label>
+        <label class="field grow">Size <input id="size" name="size" maxlength="200" placeholder="M  (or S, M, L, XL for several)"></label>
         <label class="field grow">Color <input id="color" name="color" maxlength="40" placeholder="Black"></label>
       </div>
       <div class="row">
@@ -132,9 +132,18 @@
       </div>
       <p id="detailError" class="error" role="alert" hidden></p>
 
+      <div class="variants-head">
+        <h4>Sizes &amp; colours</h4>
+        <button type="button" class="btn primary" id="addVariantBtn">+ Add size / colour</button>
+      </div>
+      <ul id="variants" class="variants"></ul>
+
       <h4>History</h4>
       <ul id="history" class="history"></ul>
-      <button type="button" class="btn danger" id="deleteBtn">Delete item</button>
+      <div class="danger-zone">
+        <button type="button" class="btn danger" id="deleteBtn">Delete this size / colour</button>
+        <button type="button" class="btn danger" id="deleteProductBtn" hidden>Delete whole product</button>
+      </div>
     </div>
   </section>
 
