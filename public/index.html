@@ -82,13 +82,22 @@
         <input id="category" name="category" list="categoryList" maxlength="80" placeholder="Hoodie, T-shirt…" autocomplete="off">
         <datalist id="categoryList"></datalist>
       </label>
-      <div class="row">
-        <label class="field grow">Size <input id="size" name="size" maxlength="200" placeholder="M  (or S, M, L, XL for several)"></label>
-        <label class="field grow">Color <input id="color" name="color" maxlength="40" placeholder="Black"></label>
+      <!-- New item: one line per size/colour, each with its own stock -->
+      <fieldset class="field-group vbuilder" id="variantBuilder">
+        <legend>Sizes &amp; colours</legend>
+        <p class="muted vhint">Add a line for each size / colour you have, with how many.</p>
+        <div class="vrow vrow-head" aria-hidden="true"><span>Size</span><span>Colour</span><span>Qty</span><span></span></div>
+        <div id="vrows"></div>
+        <button type="button" class="btn block" id="addVrow">+ Add another size / colour</button>
+      </fieldset>
+      <!-- Editing one existing size/colour -->
+      <div class="row" id="singleVariant">
+        <label class="field grow">Size <input id="size" name="size" maxlength="40" placeholder="M"></label>
+        <label class="field grow">Colour <input id="color" name="color" maxlength="40" placeholder="Black"></label>
       </div>
       <div class="row">
         <label class="field grow">SKU <input id="sku" name="sku" maxlength="80"></label>
-        <label class="field grow" id="qtyField">Quantity
+        <label class="field grow" id="qtyField" hidden>Quantity
           <input id="quantity" name="quantity" type="number" inputmode="numeric" min="0" step="1" value="1">
         </label>
       </div>

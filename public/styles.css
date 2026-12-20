@@ -306,3 +306,14 @@ body:not(.has-shell):not(.plain) main { max-width: 1100px; padding: 20px; }
 .variant .badge { min-width: 38px; padding: 3px 8px; font-size: 13px; }
 .danger-zone { display: grid; gap: 8px; margin-top: 24px; }
 .danger-zone .btn.danger { margin-top: 0; }
+
+.vbuilder { padding: 10px 14px 6px; }
+.vbuilder legend { font-size: 15px; }
+.vhint { margin: 0 0 8px; }
+.vrow { display: grid; grid-template-columns: 1fr 1.3fr 76px 40px; gap: 8px; align-items: center; margin-bottom: 8px; }
+.vrow-head { margin-bottom: 4px; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.vrow input { padding: 10px; }
+.v-del { min-height: 40px; padding: 0; color: var(--muted); }
+.sheet-head { background: var(--bg); }
+.sheet.dark .sheet-head { background: #0b0f19; }
+@media (min-width: 960px) { .sheet:not(.dark) .sheet-head { background: var(--card); } }
