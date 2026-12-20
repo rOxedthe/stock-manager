@@ -188,3 +188,24 @@ test('sizes/colours share a product; item detail lists them; whole product can b
   assert.equal((await staff.get(`/api/items/${b.data.id}`)).status, 404);
   assert.equal((await staff.del(`/api/products/${a.data.product_id}`)).status, 404);
 });
+
+test('a file pretending to be a photo is refused and deleted', async () => {
+  const before = fs.readdirSync(uploadsDir()).length;
+  const r = await staff.raw('POST', '/api/items', form({ name: 'Fake' }, { data: Buffer.from('<html>not an image</html>'), type: 'image/png' }));
+  assert.equal(r.status, 415);
+  assert.equal(fs.readdirSync(uploadsDir()).length, before);
+});
+
+test('API responses are never cached', async () => {
+  const r = await staff.get('/api/items');
+  assert.equal(r.headers.get('cache-control'), 'no-store');
+});
+
+test('stock CSV export works and neutralises spreadsheet formulas', async () => {
+  await seedItem(staff, { name: '=HYPERLINK("http://evil")', quantity: 2 });
+  const r = await staff.get('/api/reports/export/items.csv');
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get('content-type'), /text\/csv/);
+  assert.ok(r.data.includes(`"'=HYPERLINK(""http://evil"")"`));
+  assert.equal((await t.anon().get('/api/reports/export/items.csv')).status, 401);
+});

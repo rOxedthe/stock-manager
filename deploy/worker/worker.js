@@ -9,7 +9,7 @@ export default {
     headers.set('x-proxy-secret', env.PROXY_SECRET);
     headers.set('x-client-ip', request.headers.get('cf-connecting-ip') || '');
     headers.set('x-forwarded-host', inUrl.host);
-    if (headers.has('origin')) headers.set('origin', inUrl.origin);
+    // Origin is passed through untouched: the server compares it with x-forwarded-host to block cross-site requests.
     let res;
     try {
       res = await fetch(target, {
