@@ -9,6 +9,7 @@ import { EventEmitter } from 'node:events';
 import { loadConfig } from './config.js';
 import { HttpError, str, parseId, wrap, rateLimit } from './http.js';
 import { toMinor, toMajor } from './money.js';
+import { readXlsx, readDelimited, toRecords, imageExt } from './sheet.js';
 import { attachUser, originCheck, requireStaff, authRouter, usersRouter } from './auth.js';
 import { createTracker, trackingRouter } from './tracking.js';
 import { buildProviders } from './payments/providers.js';
@@ -415,6 +416,152 @@ export function createApp({ dataDir = path.join(ROOT, 'data'), config = loadConf
     for (const it of items) removePhoto(it.photo);
     audit(req, 'product.delete', 'product', id, { items: items.length, name: items[0]?.name });
     res.status(204).end();
+  });
+
+  // ---------- Import a stock list from Excel / CSV / a pasted table, with or without photos ----------
+  const importTmp = path.join(dataDir, 'tmp-import');
+  fs.mkdirSync(importTmp, { recursive: true });
+  const importUpload = multer({
+    storage: multer.diskStorage({ destination: importTmp, filename: (_q, _f, cb) => cb(null, crypto.randomUUID()) }),
+    limits: { fileSize: 40 * 1024 * 1024, files: 501, fieldSize: 8 * 1024 * 1024 },
+    fileFilter: (_q, file, cb) => cb(null, file.fieldname === 'file' || (file.fieldname === 'photos' && file.mimetype.startsWith('image/'))),
+  });
+  const yesNo = (v) => {
+    const s = String(v ?? '').trim().toLowerCase();
+    if (s === '') return 1;
+    if (['yes', 'y', 'true', '1', 'on', 'show'].includes(s)) return 1;
+    if (['no', 'n', 'false', '0', 'off', 'hide', 'hidden'].includes(s)) return 0;
+    throw new HttpError(400, `"In shop" must be yes or no, not "${v}"`);
+  };
+  const cleanNum = (v, label) => {
+    const s = String(v ?? '').trim();
+    if (s === '') return '';
+    const c = s.replace(/[^0-9.\-]/g, '');
+    if (c === '' || Number.isNaN(Number(c))) throw new HttpError(400, `${label} "${s}" is not a number`);
+    return c;
+  };
+  const stem = (n) => String(n ?? '').toLowerCase().trim().replace(/\.[a-z0-9]{2,5}$/, '');
+
+  stock.post('/import', importUpload.fields([{ name: 'file', maxCount: 1 }, { name: 'photos', maxCount: 500 }]), (req, res) => {
+    const tmpFiles = [...(req.files?.file ?? []), ...(req.files?.photos ?? [])];
+    const written = [];
+    try {
+      const dry = req.body.dry === '1' || req.body.dry === 'true';
+      // 1. Read the sheet.
+      let sheet;
+      const f = req.files?.file?.[0];
+      if (f) {
+        const buf = fs.readFileSync(f.path);
+        if (buf.subarray(0, 4).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0]))) throw new HttpError(400, 'This is an old .xls file. In Excel choose File > Save As > Excel Workbook (.xlsx), then import that.');
+        sheet = buf[0] === 0x50 && buf[1] === 0x4b ? readXlsx(buf) : readDelimited(buf.toString('utf8'));
+      } else if (typeof req.body.text === 'string' && req.body.text.trim()) {
+        sheet = readDelimited(req.body.text);
+      } else throw new HttpError(400, 'Choose an Excel / CSV file, or paste the table');
+      const { records, columns } = toRecords(sheet);
+
+      // 2. Photos chosen alongside: matched by the Photo column, else SKU, else barcode.
+      const photoFiles = new Map();
+      if (dry) {
+        let names = [];
+        try { names = JSON.parse(req.body.photo_names || '[]'); } catch { /* ignore */ }
+        for (const n of Array.isArray(names) ? names.slice(0, 500) : []) photoFiles.set(stem(n), { name: String(n) });
+      } else {
+        for (const p of req.files?.photos ?? []) if (isRealImage(p)) photoFiles.set(stem(p.originalname), p);
+      }
+      const findPhoto = (r) => [r.photo, r.sku, r.barcode].map(stem).filter(Boolean).map((k) => photoFiles.get(k)).find(Boolean);
+
+      // 3. Check every row.
+      const seen = new Map(), seenBarcodes = new Map();
+      const exists = db.prepare('SELECT id FROM items WHERE lower(name) = lower(?) AND lower(size) = lower(?) AND lower(color) = lower(?)');
+      const barcodeTaken = db.prepare('SELECT 1 FROM items WHERE barcode = ?');
+      const results = records.map((r) => {
+        const out = { row: r.row, name: r.name ?? '', size: r.size ?? '', color: r.color ?? '', quantity: 0, price: '', photo: '', status: 'new', message: '' };
+        try {
+          const item = parseItem({
+            name: r.name, category: r.category, size: r.size, color: r.color, sku: r.sku, barcode: r.barcode, notes: r.notes,
+            quantity: cleanNum(r.quantity, 'Quantity'), reorder_level: cleanNum(r.reorder_level, 'Low stock level'),
+          }, { partial: false });
+          item.active = yesNo(r.active);
+          const prices = {};
+          for (const c of config.currencies) if (r[c]) prices[c] = cleanNum(r[c], `Price ${c}`);
+          out.prices = parsePrices(prices);
+          out.price = prices.NPR ?? '';
+          Object.assign(out, { name: item.name, size: item.size, color: item.color, quantity: item.quantity, item });
+          const key = `${item.name.toLowerCase()}|${item.size.toLowerCase()}|${item.color.toLowerCase()}`;
+          if (seen.has(key)) throw new HttpError(400, `Same name, size and colour as row ${seen.get(key)}`);
+          seen.set(key, r.row);
+          if (item.barcode) {
+            if (seenBarcodes.has(item.barcode)) throw new HttpError(400, `Barcode also used on row ${seenBarcodes.get(item.barcode)}`);
+            seenBarcodes.set(item.barcode, r.row);
+          }
+          if (exists.get(item.name, item.size, item.color)) { out.status = 'exists'; out.message = 'Already in stock: skipped'; return out; }
+          if (item.barcode && barcodeTaken.get(item.barcode)) throw new HttpError(400, 'Another item already has this barcode');
+          if (r.image) out.imageBuf = r.image;
+          else if (findPhoto(r)) out.photoFile = findPhoto(r);
+          out.photo = r.image ? (imageExt(r.image) ? 'in sheet' : 'unsupported picture type') : out.photoFile ? (out.photoFile.originalname ?? out.photoFile.name) : (r.photo ? `not found: ${r.photo}` : '');
+        } catch (e) {
+          out.status = 'error';
+          out.message = e instanceof HttpError ? e.message : 'Could not read this row';
+        }
+        return out;
+      });
+      const summary = {
+        rows: results.length,
+        new: results.filter((x) => x.status === 'new').length,
+        exists: results.filter((x) => x.status === 'exists').length,
+        errors: results.filter((x) => x.status === 'error').length,
+        photos: results.filter((x) => x.status === 'new' && (x.photoFile || (x.imageBuf && imageExt(x.imageBuf)))).length,
+        columns,
+      };
+      const strip = (x) => ({ row: x.row, name: x.name, size: x.size, color: x.color, quantity: x.quantity, price: x.price, photo: x.photo, status: x.status, message: x.message });
+      if (dry) return res.json({ summary, rows: results.map(strip) });
+
+      // 4. Save: photos to disk first, then all rows in one transaction (all or nothing).
+      const toAdd = results.filter((x) => x.status === 'new');
+      for (const x of toAdd) {
+        let name = null;
+        if (x.imageBuf && imageExt(x.imageBuf)) {
+          name = crypto.randomUUID() + imageExt(x.imageBuf);
+          fs.writeFileSync(path.join(uploadDir, name), x.imageBuf);
+        } else if (x.photoFile) {
+          const b = Buffer.alloc(12); const fd = fs.openSync(x.photoFile.path, 'r');
+          try { fs.readSync(fd, b, 0, 12, 0); } finally { fs.closeSync(fd); }
+          name = crypto.randomUUID() + (imageExt(b) ?? '.jpg');
+          fs.copyFileSync(x.photoFile.path, path.join(uploadDir, name));
+        }
+        if (name) { written.push(name); x.photoName = name; }
+      }
+      const productOf = new Map();
+      const findProduct = db.prepare('SELECT product_id FROM items WHERE lower(name) = lower(?) AND product_id IS NOT NULL LIMIT 1');
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        for (const x of toAdd) {
+          const it = x.item;
+          const k = it.name.toLowerCase();
+          let pid = productOf.get(k) ?? findProduct.get(it.name)?.product_id;
+          if (!pid) pid = Number(db.prepare('INSERT INTO products (name, category, description) VALUES (?, ?, ?)').run(it.name, it.category, it.notes).lastInsertRowid);
+          productOf.set(k, pid);
+          const id = Number(db.prepare(
+            `INSERT INTO items (name, category, sku, barcode, size, color, quantity, notes, photo, product_id, active, reorder_level)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ).run(it.name, it.category, it.sku, it.barcode, it.size, it.color, it.quantity, it.notes, x.photoName ?? null, pid, it.active, it.reorder_level ?? 0).lastInsertRowid);
+          if (it.quantity > 0) db.prepare('INSERT INTO stock_movements (item_id, delta, reason) VALUES (?, ?, ?)').run(id, it.quantity, 'Imported from Excel');
+          writePrices(id, x.prices);
+        }
+        db.exec('COMMIT');
+      } catch (e) {
+        db.exec('ROLLBACK');
+        throw e;
+      }
+      written.length = 0; // saved: keep the photos
+      audit(req, 'stock.import', 'item', '', { added: toAdd.length, skipped: summary.exists, errors: summary.errors });
+      res.json({ summary: { ...summary, added: toAdd.length }, rows: results.map(strip) });
+    } catch (e) {
+      throw translateDbError(e);
+    } finally {
+      for (const n of written) removePhoto(n);
+      for (const t of tmpFiles) fs.rmSync(t.path, { force: true });
+    }
   });
 
   app.use('/api', stock);
