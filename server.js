@@ -12,7 +12,7 @@ const { db, tracker } = app.locals.ctx;
 const { n: userCount } = db.prepare('SELECT COUNT(*) n FROM users').get();
 if (userCount === 0) {
   if (process.env.ADMIN_EMAIL && process.env.ADMIN_PASSWORD) {
-    await createUser(db, { email: process.env.ADMIN_EMAIL, name: 'Owner', password: process.env.ADMIN_PASSWORD, role: 'admin' });
+    await createUser(db, { email: process.env.ADMIN_EMAIL, username: process.env.ADMIN_USERNAME, name: 'Owner', password: process.env.ADMIN_PASSWORD, role: 'admin' });
     console.log(`Created admin account ${process.env.ADMIN_EMAIL}`);
   } else {
     console.warn('No users yet. Set ADMIN_EMAIL and ADMIN_PASSWORD (min 8 chars) and restart, or run: npm run create-user');

@@ -69,3 +69,6 @@ fetch('/api/auth/me').then((r) => r.json()).then(({ user }) => {
   t.querySelector('small').textContent = user.role === 'admin' ? 'Admin' : 'Staff';
   me.append(av, t);
 }).catch(() => {});
+
+// The shop's backup PC saves a copy once a day (switched on in Team > Backup).
+if (localStorage.getItem('backup-pc') === '1') import('/backup.js');

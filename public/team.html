@@ -52,6 +52,21 @@
       <ul id="people" class="people"></ul>
     </section>
 
+    <section id="backupSection" aria-labelledby="h-backup" hidden>
+      <h2 id="h-backup">Backup</h2>
+      <div class="card-form">
+        <p class="muted">One file with everything: stock, photos, orders and logins. Keep it private.</p>
+        <div class="row">
+          <button type="button" class="btn primary grow" id="backupBtn">⬇ Download backup now</button>
+          <label class="btn grow" for="restoreFile">⬆ Restore from a backup
+            <input id="restoreFile" type="file" accept=".jsonl" hidden></label>
+        </div>
+        <label class="check"><input type="checkbox" id="backupPc"> This is the backup PC: save a backup here once a day while the app is open</label>
+        <p id="backupStatus" class="muted" role="status"></p>
+        <p id="backupError" class="error" role="alert" hidden></p>
+      </div>
+    </section>
+
     <section aria-labelledby="h-me">
       <h2 id="h-me">My password</h2>
       <form id="pwForm" class="card-form" novalidate>
@@ -66,6 +81,7 @@
   </main>
   <script type="module" src="/nav.js"></script>
   <script type="module" src="/team.js"></script>
+  <script type="module" src="/backup.js"></script>
   <script type="module" src="/install.js"></script>
 </body>
 </html>

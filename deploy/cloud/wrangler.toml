@@ -1,0 +1,34 @@
+name = "ronin-stock"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+[build]
+command = "node build-assets.mjs"
+
+[assets]
+directory = "./assets"
+binding = "ASSETS"
+html_handling = "none"
+
+[[durable_objects.bindings]]
+name = "STOCK"
+class_name = "StockApp"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["StockApp"]
+
+[alias]
+# The normal depd builds functions from text, which Cloudflare forbids.
+depd = "../../node_modules/depd/lib/browser/index.js"
+"iconv-lite" = "./iconv-lite.cjs"
+
+[observability]
+enabled = true
+
+[vars]
+PUBLIC_URL = "https://ronin-stock.oxclient.workers.dev"
+ESEWA_ENV = "test"
+SHIPPING_FEES = '{"NPR":150}'

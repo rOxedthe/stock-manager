@@ -1,5 +1,5 @@
 // Import a stock list from Excel / CSV / a pasted table, with or without photos.
-import { $, el, api, toast, showError } from '/common.js';
+import { $, el, api, toast, showError, shrinkImage } from '/common.js';
 
 const PROMPT = `Turn my stock list into a table for my stock app. Use exactly these 14 columns, in this order, with this header row:
 
@@ -58,7 +58,7 @@ $('#importPhotos').addEventListener('change', (e) => {
   $('#importResult').hidden = true;
 });
 
-function body(dry) {
+async function body(dry) {
   const fd = new FormData();
   if (state.file) fd.append('file', state.file, state.file.name);
   else {
@@ -66,7 +66,15 @@ function body(dry) {
     fd.append('text', $('#importText').value.replace(/^\s*```[a-z]*\s*$/gim, '').trim());
   }
   if (dry) { fd.append('dry', '1'); fd.append('photo_names', JSON.stringify(state.photos.map((p) => p.name))); }
-  else for (const p of state.photos) fd.append('photos', p, p.name);
+  else {
+    let total = 0;
+    for (const p of state.photos) {
+      const small = await shrinkImage(p, 1200, 0.8);
+      total += small.size;
+      fd.append('photos', small, p.name);
+    }
+    if (total > 45 * 1024 * 1024) throw new Error('Too many photos for one go. Import in two parts: the rows already added are skipped, so split the sheet and choose fewer photos each time.');
+  }
   return fd;
 }
 
@@ -96,7 +104,7 @@ async function run(dry) {
   const label = btn.textContent;
   btn.disabled = true; btn.textContent = dry ? 'Checking…' : 'Adding…';
   try {
-    const res = await api('/api/import', { method: 'POST', body: body(dry) });
+    const res = await api('/api/import', { method: 'POST', body: await body(dry) });
     show(res, !dry);
     if (!dry) toast(`Added ${res.summary.added} item${res.summary.added === 1 ? '' : 's'}`);
     $('#importResult').scrollIntoView({ behavior: 'smooth', block: 'start' });

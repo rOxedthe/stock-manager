@@ -75,3 +75,12 @@ test/                75 API tests;  scripts/ui_flow.py  browser flow + accessibi
 - **Fonepay** direct integration (needs your merchant agreement and its private docs) and **card payments** (provider not chosen). The QR + staff confirmation method covers Fonepay for now.
 - **Courier APIs**: no booking through a courier's own API yet (Pathao, NCM, Upaya...), only manual entry plus the webhook above. Needs each courier's merchant credentials and docs.
 - No SMS/email notifications, no tax/VAT lines, no discounts, no counter-sale screen (the API exists), no customer account pages, single server only (SQLite).
+
+## Hosting (online system)
+
+The live system runs entirely on Cloudflare's free plan: `deploy/cloud` puts the app and its SQLite database in one
+Durable Object, so no computer has to be on. Publish changes with `cd deploy/cloud && npx wrangler deploy`.
+
+Backups: Team > Backup (admins) downloads one file with everything and can restore it. Tick "This is the backup PC"
+on the shop PC to save a copy every day while the app is open. The same file restores into the app running locally
+(`npm start`), so the shop PC can take over. Cloudflare can also rewind the database up to 30 days.
