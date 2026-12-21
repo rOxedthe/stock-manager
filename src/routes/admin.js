@@ -39,9 +39,9 @@ export function ordersRouter(ctx) {
     if (req.query.payment_status) { where.push('payment_status = ?'); params.push(str(req.query.payment_status, 20)); }
     if (req.query.flag) { where.push('flag = ?'); params.push(str(req.query.flag, 30)); }
     if (req.query.q) {
-      const like = `%${str(req.query.q, 60).replace(/[\\%_]/g, '\\$&')}%`;
-      where.push("(number LIKE ? ESCAPE '\\' OR contact_name LIKE ? ESCAPE '\\' OR contact_phone LIKE ? ESCAPE '\\')");
-      params.push(like, like, like);
+      // instr, not LIKE: Cloudflare caps LIKE patterns at 50 bytes.
+      where.push("instr(lower(number || char(10) || contact_name || char(10) || contact_phone), lower(?)) > 0");
+      params.push(str(req.query.q, 60));
     }
     const rows = db.prepare(
       `SELECT id, number, status, payment_status, fulfilment, currency, total, contact_name, contact_phone, flag, source, created_at

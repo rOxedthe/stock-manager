@@ -23,7 +23,8 @@ export async function verifyPassword(password, stored) {
 }
 
 // Compared against when the email is unknown, so response time doesn't reveal which emails exist.
-const DUMMY_HASH = await hashPassword('not-a-real-password');
+let dummy;
+const dummyHash = () => (dummy ??= hashPassword('not-a-real-password'));
 
 function checkPassword(pw) {
   if (typeof pw !== 'string' || pw.length < 8) throw new HttpError(400, 'Password must be at least 8 characters');
@@ -151,7 +152,7 @@ export function authRouter({ db, config, audit }) {
     const login = str(req.body?.username ?? req.body?.email, 200).toLowerCase();
     const password = typeof req.body?.password === 'string' ? req.body.password.slice(0, 200) : '';
     const user = db.prepare('SELECT * FROM users WHERE username = ? OR email = ? ORDER BY username IS NULL LIMIT 1').get(login, login);
-    const ok = await verifyPassword(password, user?.password_hash ?? DUMMY_HASH);
+    const ok = await verifyPassword(password, user?.password_hash ?? await dummyHash());
     if (!user || !ok || !user.active) throw new HttpError(401, 'Wrong username or password');
     loginLimit.clear(req);
     accountLimit.clear(req);

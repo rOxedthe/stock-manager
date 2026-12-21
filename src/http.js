@@ -21,6 +21,7 @@ export function parseId(v) {
 
 /** Synchronous SQLite transaction. The callback must not await. */
 export function tx(db, fn) {
+  if (db.runTransaction) return db.runTransaction(fn); // Cloudflare: BEGIN/COMMIT are not allowed as SQL
   db.exec('BEGIN IMMEDIATE');
   try {
     const out = fn();
@@ -44,14 +45,16 @@ export function safeEqual(a, b) {
 /** Tiny in-memory fixed-window rate limiter (per process). */
 export function rateLimit({ windowMs, max, key = (req) => req.ip }) {
   const hits = new Map();
-  const timer = setInterval(() => {
-    const now = Date.now();
+  let nextSweep = 0;
+  const sweep = (now) => {
+    if (now < nextSweep) return;
+    nextSweep = now + windowMs;
     for (const [k, v] of hits) if (v.reset <= now) hits.delete(k);
-  }, windowMs);
-  timer.unref();
+  };
   const mw = (req, _res, next) => {
     const k = key(req);
     const now = Date.now();
+    sweep(now);
     let h = hits.get(k);
     if (!h || h.reset <= now) { h = { n: 0, reset: now + windowMs }; hits.set(k, h); }
     if (++h.n > max) return next(new HttpError(429, 'Too many attempts. Please wait a few minutes.'));

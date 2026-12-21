@@ -18,7 +18,7 @@ export function el(tag, props = {}, ...kids) {
 
 export async function api(url, opts = {}) {
   const { redirectOn401 = false, ...init } = opts;
-  if (init.body && !(init.body instanceof FormData) && typeof init.body !== 'string') {
+  if (init.body && !(init.body instanceof FormData) && !(init.body instanceof Blob) && typeof init.body !== 'string') {
     init.body = JSON.stringify(init.body);
     init.headers = { 'Content-Type': 'application/json', ...init.headers };
   }
@@ -116,4 +116,21 @@ export function setupProblemReport(button) {
 export async function signOut() {
   await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
   location.href = '/login.html';
+}
+
+/** Downscale phone photos (often 8-12 MP) before upload: faster on mobile data. */
+export async function shrinkImage(file, maxSide = 1600, quality = 0.85) {
+  try {
+    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(bmp.width * scale);
+    canvas.height = Math.round(bmp.height * scale);
+    canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    bmp.close?.();
+    const blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', quality));
+    return blob || file;
+  } catch {
+    return file; // e.g. browser can't decode HEIC: let the server take the original
+  }
 }

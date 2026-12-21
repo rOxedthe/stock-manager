@@ -1,3 +1,4 @@
+import { shrinkImage } from '/common.js';
 // Stock Manager front end (no build step).
 const $ = (s) => document.querySelector(s);
 
@@ -45,23 +46,6 @@ function openSheet(el) { el.hidden = false; el.scrollTop = 0; document.body.styl
 function closeSheet(el) {
   el.hidden = true;
   if (document.querySelectorAll('.sheet:not([hidden])').length === 0) document.body.style.overflow = '';
-}
-
-/** Downscale phone photos (often 8-12 MP) before upload: faster on mobile data. */
-async function shrinkImage(file, maxSide = 1600, quality = 0.85) {
-  try {
-    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
-    const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.round(bmp.width * scale);
-    canvas.height = Math.round(bmp.height * scale);
-    canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height);
-    bmp.close?.();
-    const blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', quality));
-    return blob || file;
-  } catch {
-    return file; // e.g. browser can't decode HEIC: let the server take the original
-  }
 }
 
 // ---------- barcode scanning ----------
