@@ -37,6 +37,7 @@
     <div class="list-head">
       <p id="summary" class="muted"></p>
       <span class="row flush">
+        <a class="btn" href="/count.html">Stock count</a>
         <button type="button" class="btn" id="classesBtn">Classes</button>
         <button type="button" class="btn" id="importBtn">Import Excel</button>
       </span>
@@ -114,6 +115,8 @@
           <label class="field grow" for="price_USD">USD <input id="price_USD" inputmode="decimal" type="number" min="0" step="0.01"></label>
           <label class="field grow" for="price_INR">INR <input id="price_INR" inputmode="decimal" type="number" min="0" step="0.01"></label>
         </div>
+        <label class="field admin-only" for="cost">Cost price NPR (what you paid, admins only)
+          <input id="cost" inputmode="decimal" type="number" min="0" step="0.01"></label>
         <label class="check"><input id="active" type="checkbox" checked> Show in the online shop</label>
       </fieldset>
       <label class="field">Notes

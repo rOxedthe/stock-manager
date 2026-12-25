@@ -243,7 +243,69 @@ const V6 = `
   INSERT INTO categories (name) SELECT DISTINCT category FROM items WHERE category <> '';
 `;
 
-export const SCHEMA_VERSION = 6;
+// v7: in-store sales, end-of-day cash close, cost prices (profit), stock counts.
+const V7 = `
+  ALTER TABLE items ADD COLUMN cost INTEGER CHECK (cost IS NULL OR cost >= 0);
+  ALTER TABLE order_items ADD COLUMN unit_cost INTEGER;
+  CREATE TABLE sales (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    number     TEXT NOT NULL UNIQUE,
+    user_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    payment    TEXT NOT NULL CHECK (payment IN ('cash','qr','card')),
+    subtotal   INTEGER NOT NULL,
+    discount   INTEGER NOT NULL DEFAULT 0,
+    total      INTEGER NOT NULL,
+    cash_given INTEGER,
+    discount_reason TEXT NOT NULL DEFAULT '',
+    note       TEXT NOT NULL DEFAULT '',
+    customer   TEXT NOT NULL DEFAULT '',
+    status     TEXT NOT NULL DEFAULT 'done' CHECK (status IN ('done','void')),
+    client_ref TEXT,
+    created_at TEXT NOT NULL DEFAULT (${NOW})
+  );
+  CREATE UNIQUE INDEX idx_sales_client_ref ON sales(client_ref) WHERE client_ref IS NOT NULL;
+  CREATE INDEX idx_sales_created ON sales(created_at);
+  CREATE TABLE sale_items (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    sale_id    INTEGER NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
+    item_id    INTEGER REFERENCES items(id) ON DELETE SET NULL,
+    name       TEXT NOT NULL,
+    variant    TEXT NOT NULL DEFAULT '',
+    unit_price INTEGER NOT NULL,
+    unit_cost  INTEGER,
+    quantity   INTEGER NOT NULL CHECK (quantity > 0),
+    line_total INTEGER NOT NULL
+  );
+  CREATE INDEX idx_sale_items_sale ON sale_items(sale_id);
+  ALTER TABLE stock_movements ADD COLUMN sale_id INTEGER REFERENCES sales(id) ON DELETE SET NULL;
+  CREATE TABLE cash_closes (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    day        TEXT NOT NULL,
+    expected   INTEGER NOT NULL,
+    counted    INTEGER NOT NULL,
+    note       TEXT NOT NULL DEFAULT '',
+    user_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT (${NOW})
+  );
+  CREATE TABLE counts (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    status     TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','applied','cancelled')),
+    note       TEXT NOT NULL DEFAULT '',
+    user_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT (${NOW}),
+    closed_at  TEXT
+  );
+  CREATE TABLE count_lines (
+    count_id   INTEGER NOT NULL REFERENCES counts(id) ON DELETE CASCADE,
+    item_id    INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    counted    INTEGER NOT NULL CHECK (counted >= 0),
+    system_qty INTEGER,
+    updated_at TEXT NOT NULL DEFAULT (${NOW}),
+    PRIMARY KEY (count_id, item_id)
+  );
+`;
+
+export const SCHEMA_VERSION = 7;
 
 /** Bring the database up to date. `version` reads/writes the schema version ({ get, set }). */
 export function migrateSchema(db, version) {
@@ -262,4 +324,5 @@ export function migrateSchema(db, version) {
   step(4, () => db.exec(V4));
   step(5, () => db.exec(V5));
   step(6, () => db.exec(V6));
+  step(7, () => db.exec(V7));
 }

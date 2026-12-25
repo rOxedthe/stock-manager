@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111827">
+  <title>Stock count - Stock Manager</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Ronin Stock">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="topbar">
+    <h1>Stock count</h1>
+    <nav aria-label="Main" class="nav"><button type="button" class="btn ghost" id="signOut">Sign out</button></nav>
+  </header>
+  <main id="main" class="wide">
+    <section id="startBox" class="panel" hidden>
+      <h2>Count your stock</h2>
+      <p class="muted">Walk the shop and enter how many of each item you really have. It saves as you go, so you can stop and continue later.
+        Nothing changes in your stock until you press <strong>Apply</strong> at the end.</p>
+      <button type="button" class="btn primary" id="startCount">Start a stock count</button>
+    </section>
+
+    <div id="countBox" hidden>
+      <div class="row between wrap flush">
+        <p id="countProgress" class="count-progress"></p>
+        <span class="row flush">
+          <button type="button" class="btn ghost danger-text" id="cancelCount">Cancel count</button>
+          <button type="button" class="btn primary" id="reviewCount">Review and apply</button>
+        </span>
+      </div>
+      <div class="search">
+        <input id="countSearch" type="search" placeholder="Find an item, or scan a barcode and press Enter (adds 1)" autocomplete="off">
+        <select id="countFilter" aria-label="Show"><option value="all">All items</option><option value="todo">Not counted yet</option><option value="diff">Different from system</option></select>
+      </div>
+      <ul id="countList" class="count-list"></ul>
+    </div>
+  </main>
+
+  <section id="reviewSheet" class="sheet" hidden aria-modal="true" role="dialog" aria-labelledby="rvTitle">
+    <div class="sheet-body">
+      <div class="sheet-head">
+        <button type="button" class="btn ghost" data-close>Back</button>
+        <h2 id="rvTitle">Review count</h2>
+        <span></span>
+      </div>
+      <p id="reviewSummary"></p>
+      <div class="table-wrap"><table class="import-table"><thead><tr><th>Item</th><th>System</th><th>Counted</th><th>Change</th></tr></thead><tbody id="reviewRows"></tbody></table></div>
+      <label class="field">Reason for the changes
+        <select id="countReason"><option>Miscount</option><option>Damaged</option><option>Lost / stolen</option><option>Gift / sample</option><option>Stock count</option></select>
+      </label>
+      <label class="check"><input type="checkbox" id="zeroUncounted"> Items I did not count are not in the shop (set them to 0)</label>
+      <p id="reviewError" class="error" role="alert" hidden></p>
+      <button type="button" class="btn primary block" id="applyCount">Apply changes to stock</button>
+    </div>
+  </section>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script type="module" src="/nav.js"></script>
+  <script type="module" src="/count.js"></script>
+  <script type="module" src="/install.js"></script>
+</body>
+</html>

@@ -141,7 +141,7 @@ test('upgrading a database from the original single-table version keeps every it
   const items = db.prepare('SELECT i.name, i.quantity, i.barcode, i.active, p.name pname FROM items i JOIN products p ON p.id = i.product_id ORDER BY i.id').all();
   assert.deepEqual(items.map((i) => [i.name, i.quantity, i.barcode, i.active, i.pname]), [['Old hoodie', 7, '123', 1, 'Old hoodie'], ['Old tee', 2, null, 1, 'Old tee']]);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM stock_movements').get().n, 1);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 6);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 7);
   db.close();
   fs.rmSync(dir, { recursive: true, force: true });
 });

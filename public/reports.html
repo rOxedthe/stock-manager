@@ -41,6 +41,12 @@
       </span>
     </div>
     <div id="dashKpis" class="kpis"></div>
+    <section class="chart-card admin-only profit" aria-labelledby="h-profit">
+      <div class="chart-head"><h3 id="h-profit">Profit</h3><span class="muted">admins only · shop and online sales, NPR</span></div>
+      <div id="profitKpis" class="kpis"></div>
+      <p id="profitNote" class="muted"></p>
+      <div class="table-wrap"><table class="import-table"><thead><tr><th>Class</th><th>Units</th><th>Sales</th><th>Cost</th><th>Profit</th><th>Margin</th></tr></thead><tbody id="profitRows"></tbody></table></div>
+    </section>
     <div class="dash-grid">
       <div class="chart-card">
         <div class="chart-head"><h3>Sales (NPR)</h3><span class="hero" id="salesHero"></span></div>
@@ -79,6 +85,7 @@
   <script type="module" src="/nav.js"></script>
   <script type="module" src="/reports.js"></script>
   <script type="module" src="/dashboard.js"></script>
+  <script type="module" src="/profit.js"></script>
   <script type="module" src="/install.js"></script>
 </body>
 </html>
