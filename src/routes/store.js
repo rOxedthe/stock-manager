@@ -21,7 +21,8 @@ export function storeRouter({ db, audit, getItem }) {
   const saleOut = (s) => s && {
     ...s, subtotal: major(s.subtotal), discount: major(s.discount), total: major(s.total), cash_given: major(s.cash_given),
     change: s.cash_given != null ? major(s.cash_given - s.total) : null,
-    items: db.prepare('SELECT id, item_id, name, variant, unit_price, quantity, line_total FROM sale_items WHERE sale_id = ? ORDER BY id').all(s.id)
+    returns: db.prepare('SELECT id, number, refund, method, created_at FROM returns WHERE sale_id = ? ORDER BY id').all(s.id).map((x) => ({ ...x, refund: major(x.refund) })),
+    items: db.prepare('SELECT l.id, l.item_id, l.name, l.variant, l.unit_price, l.quantity, l.line_total, COALESCE((SELECT SUM(quantity) FROM return_items ri WHERE ri.sale_item_id = l.id), 0) returned FROM sale_items l WHERE l.sale_id = ? ORDER BY l.id').all(s.id)
       .map((l) => ({ ...l, unit_price: major(l.unit_price), line_total: major(l.line_total) })),
     staff: db.prepare('SELECT coalesce(nullif(name, \'\'), username) n FROM users WHERE id = ?').get(s.user_id)?.n ?? '',
   };
@@ -85,6 +86,13 @@ export function storeRouter({ db, audit, getItem }) {
   });
 
   r.get('/sales', (req, res) => {
+    const q = str(req.query.q, 60);
+    if (q) {
+      // Find a past sale by receipt number (S-000012 or just 12) or customer.
+      const n = Number(q.replace(/^s-?0*/i, ''));
+      const rows = db.prepare(`SELECT * FROM sales WHERE id = ? OR instr(lower(customer), lower(?)) > 0 ORDER BY id DESC LIMIT 30`).all(Number.isInteger(n) ? n : -1, q);
+      return res.json(rows.map(saleOut));
+    }
     const day = /^\d{4}-\d{2}-\d{2}$/.test(req.query.day ?? '') ? req.query.day : today();
     const rows = db.prepare(`SELECT * FROM sales WHERE ${localDay('created_at')} = ? ORDER BY id DESC`).all(day);
     res.json(rows.map(saleOut));
@@ -117,7 +125,11 @@ export function storeRouter({ db, audit, getItem }) {
   const daySummary = (day) => {
     const by = db.prepare(`SELECT payment, COUNT(*) n, SUM(total) total FROM sales WHERE status = 'done' AND ${localDay('created_at')} = ? GROUP BY payment`).all(day);
     const get = (p) => by.find((x) => x.payment === p) ?? { n: 0, total: 0 };
+    const ref = db.prepare(`SELECT method, SUM(refund) t FROM returns WHERE ${localDay('created_at')} = ? GROUP BY method`).all(day);
+    const refund = (m) => ref.find((x) => x.method === m)?.t ?? 0;
     return {
+      refunds: major(ref.reduce((n, x) => n + x.t, 0)), cash_refunds: major(refund('cash')),
+      cash_in_drawer: major(get('cash').total - refund('cash')),
       day, sales: by.reduce((n, x) => n + x.n, 0), total: major(by.reduce((n, x) => n + x.total, 0)),
       cash: major(get('cash').total), qr: major(get('qr').total), card: major(get('card').total),
       closes: db.prepare('SELECT c.*, coalesce(nullif(u.name, \'\'), u.username) staff FROM cash_closes c LEFT JOIN users u ON u.id = c.user_id WHERE c.day = ? ORDER BY c.id DESC').all(day)
@@ -130,7 +142,7 @@ export function storeRouter({ db, audit, getItem }) {
     const s = daySummary(day);
     const counted = toMinor(req.body?.counted);
     const float = req.body?.float ? toMinor(req.body.float) : 0; // cash kept in the drawer from the start of the day
-    const expected = Math.round(s.cash * 100) + float;
+    const expected = Math.round(s.cash_in_drawer * 100) + float;
     const id = Number(db.prepare('INSERT INTO cash_closes (day, expected, counted, note, user_id) VALUES (?, ?, ?, ?, ?)')
       .run(day, expected, counted, str(req.body?.note, 300), req.user.id).lastInsertRowid);
     audit(req, 'day.close', 'cash', id, { expected: major(expected), counted: major(counted) });
@@ -147,10 +159,14 @@ export function storeRouter({ db, audit, getItem }) {
          JOIN sales s ON s.id = l.sale_id LEFT JOIN items i ON i.id = l.item_id
          WHERE s.status = 'done' AND ${localDay('s.created_at')} >= ?
        UNION ALL
+       SELECT i.category, -ri.quantity, -ri.refund, CASE WHEN ri.restock THEN ri.unit_cost ELSE 0 END FROM return_items ri
+         JOIN returns rt ON rt.id = ri.return_id LEFT JOIN items i ON i.id = ri.item_id
+         WHERE ${localDay('rt.created_at')} >= ?
+       UNION ALL
        SELECT i.category, l.quantity, l.line_total, l.unit_cost FROM order_items l
          JOIN orders o ON o.id = l.order_id LEFT JOIN items i ON i.id = l.item_id
          WHERE o.status <> 'cancelled' AND o.currency = 'NPR' AND ${localDay('o.created_at')} >= ?`,
-    ).all(from, from);
+    ).all(from, from, from);
     const discounts = db.prepare(`SELECT COALESCE(SUM(discount), 0) d FROM sales WHERE status = 'done' AND ${localDay('created_at')} >= ?`).get(from).d;
     const sum = (rows) => {
       const known = rows.filter((x) => x.cost != null);
@@ -241,6 +257,109 @@ export function storeRouter({ db, audit, getItem }) {
     db.prepare(`UPDATE counts SET status = 'cancelled', closed_at = ${NOW} WHERE id = ?`).run(c.id);
     audit(req, 'count.cancel', 'count', c.id, {});
     res.status(204).end();
+  });
+
+  // ---- Returns and exchanges ----
+  r.post('/returns', (req, res) => {
+    const b = req.body ?? {};
+    const ref = typeof b.client_ref === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(b.client_ref) ? b.client_ref : null;
+    if (!PAY.includes(b.method)) throw new HttpError(400, 'Choose how the money goes back');
+    if (!Array.isArray(b.items) || !b.items.length) throw new HttpError(400, 'Choose what is coming back');
+    const out = tx(db, () => {
+      const dup = ref && db.prepare('SELECT * FROM returns WHERE client_ref = ?').get(ref);
+      if (dup) return { ret: dup, dup: true };
+      const sale = getSale(parseId(b.sale_id));
+      if (!sale) throw new HttpError(404, 'Sale not found');
+      if (sale.status === 'void') throw new HttpError(409, 'This sale was cancelled; nothing to return');
+      const lines = [];
+      for (const raw of b.items) {
+        const qty = Number(raw.quantity);
+        if (!Number.isInteger(qty) || qty < 1) throw new HttpError(400, 'Quantity must be a whole number, 1 or more');
+        const l = db.prepare('SELECT * FROM sale_items WHERE id = ? AND sale_id = ?').get(parseId(raw.sale_item_id), sale.id);
+        if (!l) throw new HttpError(400, 'That item is not on this receipt');
+        const back = db.prepare('SELECT COALESCE(SUM(quantity), 0) n FROM return_items WHERE sale_item_id = ?').get(l.id).n;
+        if (qty > l.quantity - back) throw new HttpError(409, `Only ${l.quantity - back} of ${l.name} can still be returned`);
+        // Refund what the customer actually paid for it (after the sale's discount).
+        const paidEach = sale.subtotal > 0 ? Math.round((l.line_total * sale.total) / sale.subtotal / l.quantity) : 0;
+        lines.push({ l, qty, refund: paidEach * qty, restock: raw.restock === false ? 0 : 1 });
+      }
+      const refund = lines.reduce((n, x) => n + x.refund, 0);
+      const id = Number(db.prepare('INSERT INTO returns (number, sale_id, method, refund, reason, user_id, client_ref) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run('TMP-' + crypto.randomUUID(), sale.id, b.method, refund, str(b.reason, 200), req.user.id, ref).lastInsertRowid);
+      const number = `RT-${String(id).padStart(6, '0')}`;
+      db.prepare('UPDATE returns SET number = ? WHERE id = ?').run(number, id);
+      for (const x of lines) {
+        db.prepare('INSERT INTO return_items (return_id, sale_item_id, item_id, name, variant, quantity, refund, unit_cost, restock) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(id, x.l.id, x.l.item_id, x.l.name, x.l.variant, x.qty, x.refund, x.l.unit_cost, x.restock);
+        if (x.restock && x.l.item_id && getItem.get(x.l.item_id)) {
+          db.prepare(`UPDATE items SET quantity = quantity + ?, updated_at = ${NOW} WHERE id = ?`).run(x.qty, x.l.item_id);
+          db.prepare('INSERT INTO stock_movements (item_id, delta, reason, sale_id) VALUES (?, ?, ?, ?)').run(x.l.item_id, x.qty, `Return ${number} (${sale.number})`, sale.id);
+        }
+      }
+      return { ret: db.prepare('SELECT * FROM returns WHERE id = ?').get(id), dup: false };
+    });
+    if (!out.dup) audit(req, 'sale.return', 'sale', out.ret.sale_id, { number: out.ret.number, refund: major(out.ret.refund) });
+    res.status(out.dup ? 200 : 201).json({ ...out.ret, refund: major(out.ret.refund), sale: saleOut(getSale(out.ret.sale_id)) });
+  });
+
+  // ---- Deliveries from suppliers ----
+  r.get('/suppliers', (_req, res) => res.json(db.prepare(
+    `SELECT s.*, (SELECT COUNT(*) FROM deliveries d WHERE d.supplier_id = s.id) deliveries,
+            (SELECT MAX(created_at) FROM deliveries d WHERE d.supplier_id = s.id) last_delivery
+     FROM suppliers s ORDER BY name`).all()));
+  const deliveryOut = (d, admin) => d && {
+    ...d, total_cost: admin ? major(d.total_cost) : undefined,
+    supplier: db.prepare('SELECT name FROM suppliers WHERE id = ?').get(d.supplier_id)?.name ?? '',
+    staff: db.prepare("SELECT coalesce(nullif(name, ''), username) n FROM users WHERE id = ?").get(d.user_id)?.n ?? '',
+    items: db.prepare('SELECT item_id, name, variant, quantity, unit_cost FROM delivery_items WHERE delivery_id = ? ORDER BY id').all(d.id)
+      .map((l) => ({ ...l, unit_cost: admin ? major(l.unit_cost) : undefined })),
+  };
+  r.get('/deliveries', (req, res) => {
+    const admin = req.user.role === 'admin';
+    res.json(db.prepare('SELECT * FROM deliveries ORDER BY id DESC LIMIT 50').all().map((d) => deliveryOut(d, admin)));
+  });
+  r.post('/deliveries', (req, res) => {
+    const b = req.body ?? {};
+    const admin = req.user.role === 'admin';
+    const ref = typeof b.client_ref === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(b.client_ref) ? b.client_ref : null;
+    if (!Array.isArray(b.items) || !b.items.length) throw new HttpError(400, 'Add at least one item');
+    if (b.items.length > 300) throw new HttpError(400, 'Too many lines in one delivery');
+    const supplierName = str(b.supplier, 100);
+    const out = tx(db, () => {
+      const dup = ref && db.prepare('SELECT * FROM deliveries WHERE client_ref = ?').get(ref);
+      if (dup) return { d: dup, dup: true };
+      let supplierId = null;
+      if (supplierName) {
+        db.prepare('INSERT OR IGNORE INTO suppliers (name, phone) VALUES (?, ?)').run(supplierName, str(b.supplier_phone, 40));
+        supplierId = db.prepare('SELECT id FROM suppliers WHERE name = ?').get(supplierName).id;
+      }
+      const id = Number(db.prepare('INSERT INTO deliveries (number, supplier_id, invoice, note, user_id, client_ref) VALUES (?, ?, ?, ?, ?, ?)')
+        .run('TMP-' + crypto.randomUUID(), supplierId, str(b.invoice, 80), str(b.note, 300), req.user.id, ref).lastInsertRowid);
+      const number = `D-${String(id).padStart(6, '0')}`;
+      db.prepare('UPDATE deliveries SET number = ? WHERE id = ?').run(number, id);
+      let total = 0, anyCost = false;
+      for (const raw of b.items) {
+        const qty = Number(raw.quantity);
+        if (!Number.isInteger(qty) || qty < 1 || qty > 100_000) throw new HttpError(400, 'Quantity must be a whole number, 1 or more');
+        const item = getItem.get(parseId(raw.item_id));
+        if (!item) throw new HttpError(400, 'An item in this delivery no longer exists');
+        const cost = admin && raw.unit_cost !== undefined && raw.unit_cost !== null && raw.unit_cost !== '' ? toMinor(raw.unit_cost) : null;
+        db.prepare('INSERT INTO delivery_items (delivery_id, item_id, name, variant, quantity, unit_cost) VALUES (?, ?, ?, ?, ?, ?)')
+          .run(id, item.id, item.name, variantOf(item), qty, cost);
+        // Cost price becomes the average of what is on the shelf and what just came in.
+        let newCost = item.cost;
+        if (cost !== null) {
+          anyCost = true; total += cost * qty;
+          newCost = item.cost == null || item.quantity <= 0 ? cost : Math.round((item.cost * item.quantity + cost * qty) / (item.quantity + qty));
+        }
+        db.prepare(`UPDATE items SET quantity = quantity + ?, cost = ?, updated_at = ${NOW} WHERE id = ?`).run(qty, newCost ?? null, item.id);
+        db.prepare('INSERT INTO stock_movements (item_id, delta, reason) VALUES (?, ?, ?)').run(item.id, qty, `Delivery ${number}${supplierName ? ` from ${supplierName}` : ''}`);
+      }
+      if (anyCost) db.prepare('UPDATE deliveries SET total_cost = ? WHERE id = ?').run(total, id);
+      return { d: db.prepare('SELECT * FROM deliveries WHERE id = ?').get(id), dup: false };
+    });
+    if (!out.dup) audit(req, 'delivery.create', 'delivery', out.d.id, { number: out.d.number, lines: b.items.length });
+    res.status(out.dup ? 200 : 201).json(deliveryOut(out.d, admin));
   });
 
   return r;

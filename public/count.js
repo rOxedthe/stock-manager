@@ -1,5 +1,6 @@
 // Stock count: enter what is really on the shelves, review the differences, apply in one go.
 import { $, el, api, toast, showError, signOut } from '/common.js';
+import { scanCode } from '/camera.js';
 
 let count = null, items = [];
 const counted = new Map(); // item_id -> number
@@ -68,6 +69,16 @@ $('#countSearch').addEventListener('keydown', (e) => {
   $('#countSearch').value = ''; render();
 });
 
+// Camera: each scan adds 1; the camera reopens for the next item until you close it.
+$('#countScan').addEventListener('click', async function again() {
+  const code = await scanCode();
+  if (!code) return;
+  const q = code.toLowerCase();
+  const hit = items.find((i) => (i.barcode && i.barcode.toLowerCase() === q) || (i.sku && i.sku.toLowerCase() === q));
+  if (!hit) toast(`No item with barcode ${code}`);
+  else { save(hit, (counted.get(hit.id) ?? 0) + 1); toast(`${label(hit)}: ${counted.get(hit.id)}`); render(); }
+  setTimeout(again, 700);
+});
 $('#startCount').addEventListener('click', async () => { try { await api('/api/store/counts', { method: 'POST', body: {} }); load(); } catch (e) { toast(e.message); } });
 $('#cancelCount').addEventListener('click', async () => {
   if (!confirm('Cancel this count? What you entered is thrown away; stock does not change.')) return;

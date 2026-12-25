@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111827">
+  <title>Deliveries - Stock Manager</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Ronin Stock">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="topbar">
+    <h1>Deliveries</h1>
+    <nav aria-label="Main" class="nav"><button type="button" class="btn ghost" id="signOut">Sign out</button></nav>
+  </header>
+  <main id="main" class="wide">
+    <section class="panel" aria-labelledby="h-new">
+      <h2 id="h-new">Receive a delivery</h2>
+      <p class="muted">Add what came in. Stock goes up when you press Save.<span class="admin-only-inline"> The cost you type updates the item's cost price (averaged with what is already on the shelf).</span></p>
+      <div class="row wrap">
+        <label class="field grow">Supplier <span class="ac-wrap"><input id="rvSupplier" maxlength="100" placeholder="e.g. KTM Nepal"></span></label>
+        <label class="field grow">Supplier phone (new suppliers) <input id="rvPhone" maxlength="40" inputmode="tel"></label>
+        <label class="field grow">Their bill / invoice no. <input id="rvInvoice" maxlength="80"></label>
+      </div>
+      <div class="row flush">
+        <label class="sr-only" for="rvSearch">Find item</label>
+        <span class="ac-host grow"><input id="rvSearch" type="search" placeholder="Find an item to add, or scan a barcode and press Enter" autocomplete="off">
+        <ul id="rvResults" class="rv-results" hidden></ul></span>
+        <button type="button" class="btn scan-btn" id="rvScan">Scan with camera</button>
+      </div>
+      <p class="muted small">Item not in the system yet? <a href="/">Add it on the Stock page</a> with quantity 0 first.</p>
+      <table class="import-table rv-table"><thead><tr><th>Item</th><th>Now in stock</th><th>Received</th><th class="admin-only-cell">Cost each (Rs)</th><th></th></tr></thead><tbody id="rvLines"></tbody></table>
+      <p id="rvEmpty" class="muted">Nothing added yet.</p>
+      <label class="field">Note <input id="rvNote" maxlength="300"></label>
+      <p id="rvError" class="error" role="alert" hidden></p>
+      <div class="row"><span id="rvTotal" class="grow muted"></span><button type="button" class="btn primary" id="rvSave">Save delivery</button></div>
+    </section>
+    <section class="panel" aria-labelledby="h-past">
+      <h2 id="h-past">Recent deliveries</h2>
+      <ul id="rvPast" class="sales-list"></ul>
+      <h3>Suppliers</h3>
+      <ul id="rvSuppliers" class="closes"></ul>
+    </section>
+  </main>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script type="module" src="/nav.js"></script>
+  <script type="module" src="/receive.js"></script>
+  <script type="module" src="/install.js"></script>
+</body>
+</html>
