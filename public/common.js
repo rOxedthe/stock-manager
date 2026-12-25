@@ -134,3 +134,80 @@ export async function shrinkImage(file, maxSide = 1600, quality = 0.85) {
     return file; // e.g. browser can't decode HEIC: let the server take the original
   }
 }
+
+/**
+ * Type-ahead for a text box: typing "to" fills in "toys" with the added part selected,
+ * so Tab, Enter or the right arrow accepts it and Backspace removes it. Matches also show as buttons to tap (phones).
+ * source() returns the known values.
+ */
+export function autocomplete(input, source) {
+  input.setAttribute('autocomplete', 'off');
+  const box = document.createElement('div');
+  box.className = 'ac-list';
+  box.hidden = true;
+  input.insertAdjacentElement('afterend', box);
+  const matches = (q) => {
+    const list = [...new Set(source().filter(Boolean).map(String))];
+    const t = q.trim().toLowerCase();
+    if (!t) return [];
+    const starts = list.filter((v) => v.toLowerCase().startsWith(t) && v.toLowerCase() !== t);
+    const inside = list.filter((v) => !v.toLowerCase().startsWith(t) && v.toLowerCase().includes(t));
+    return [...starts, ...inside].slice(0, 6);
+  };
+  const choose = (v) => {
+    input.value = v;
+    box.hidden = true;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  const show = (list) => {
+    box.replaceChildren(...list.map((v) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'ac-item'; b.textContent = v; b.tabIndex = -1;
+      b.addEventListener('mousedown', (e) => e.preventDefault()); // keep focus in the box
+      b.addEventListener('click', () => { choose(v); input.focus(); });
+      return b;
+    }));
+    box.hidden = !list.length;
+  };
+  input.addEventListener('input', (e) => {
+    const typed = input.value;
+    const list = matches(typed);
+    show(list);
+    // Fill in the nearest match, unless the person is deleting.
+    if (e.inputType?.startsWith('delete') || !list.length || input.selectionStart !== typed.length) return;
+    const best = list[0];
+    if (best.toLowerCase().startsWith(typed.toLowerCase())) {
+      input.value = best; // saved spelling, e.g. "to" becomes "Toys"
+      input.setSelectionRange(typed.length, best.length);
+    }
+  });
+  input.addEventListener('keydown', (e) => {
+    const filled = input.selectionStart < input.selectionEnd && input.selectionEnd === input.value.length;
+    if ((e.key === 'Enter' || e.key === 'ArrowRight') && filled) {
+      e.preventDefault();
+      input.setSelectionRange(input.value.length, input.value.length);
+      box.hidden = true;
+    } else if (e.key === 'Escape' && !box.hidden) {
+      e.stopPropagation();
+      if (filled) input.setRangeText('', input.selectionStart, input.selectionEnd, 'end');
+      box.hidden = true;
+    } else if (e.key === 'Tab') box.hidden = true; // Tab keeps the filled-in text and moves on
+  });
+  input.addEventListener('blur', () => {
+    setTimeout(() => { box.hidden = true; }, 150);
+    // Same name typed in different capitals: use the saved spelling.
+    const same = source().find((v) => String(v).toLowerCase() === input.value.trim().toLowerCase());
+    if (same && same !== input.value) input.value = same;
+  });
+}
+
+const ICONS = {"trash": "<path d=\"M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3\"/>", "x": "<path d=\"M6 6l12 12M18 6L6 18\"/>"};
+/** Small line icon (SVG), coloured by the text colour. */
+export function icon(name) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('width', '20'); s.setAttribute('height', '20');
+  s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor'); s.setAttribute('stroke-width', '1.8');
+  s.setAttribute('stroke-linecap', 'round'); s.setAttribute('stroke-linejoin', 'round'); s.setAttribute('aria-hidden', 'true');
+  s.innerHTML = ICONS[name];
+  return s;
+}

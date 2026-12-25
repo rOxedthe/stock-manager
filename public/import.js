@@ -82,7 +82,7 @@ const STATUS = { new: 'Will be added', exists: 'Already in stock', error: 'Probl
 function show({ summary, rows }, done) {
   $('#importResult').hidden = false;
   const bits = done
-    ? [`✓ Added ${summary.added} item${summary.added === 1 ? '' : 's'}`]
+    ? [`Added ${summary.added} item${summary.added === 1 ? '' : 's'}`]
     : [`${summary.new} to add`];
   if (summary.photos) bits.push(`${summary.photos} with photo`);
   if (summary.exists) bits.push(`${summary.exists} already in stock (skipped)`);
@@ -91,7 +91,7 @@ function show({ summary, rows }, done) {
   $('#importRows').replaceChildren(...rows.map((r) => el('tr', { className: `st-${r.status}` },
     el('td', { textContent: r.row }), el('td', { textContent: r.name }), el('td', { textContent: r.size }), el('td', { textContent: r.color }),
     el('td', { textContent: r.status === 'error' ? '' : r.quantity }), el('td', { textContent: r.price }), el('td', { textContent: r.photo }),
-    el('td', { className: 'msg', textContent: done && r.status === 'new' ? '✓ Added' : r.message || STATUS[r.status] }))));
+    el('td', { className: 'msg', textContent: done && r.status === 'new' ? 'Added' : r.message || STATUS[r.status] }))));
   const go = $('#importGo');
   go.hidden = done || summary.new === 0;
   go.textContent = `Add ${summary.new} item${summary.new === 1 ? '' : 's'} to stock`;

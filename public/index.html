@@ -21,7 +21,7 @@
       <a href="/orders.html">Orders</a>
       <a href="/reports.html">Reports</a>
       <a href="/team.html">Team</a>
-      <button id="scanBtn" class="btn ghost" type="button">▥ Scan</button>
+      <button id="scanBtn" class="btn ghost" type="button">Scan</button>
       <button id="signOutBtn" class="btn ghost" type="button">Sign out</button>
     </nav>
   </header>
@@ -37,8 +37,8 @@
     <div class="list-head">
       <p id="summary" class="muted"></p>
       <span class="row flush">
-        <button type="button" class="btn" id="classesBtn">☰ Classes</button>
-        <button type="button" class="btn" id="importBtn">⬆ Import from Excel</button>
+        <button type="button" class="btn" id="classesBtn">Classes</button>
+        <button type="button" class="btn" id="importBtn">Import Excel</button>
       </span>
     </div>
     <ul id="list" class="list"></ul>
@@ -65,10 +65,10 @@
       </div>
       <div class="row">
         <!-- capture=environment opens the rear camera directly on phones -->
-        <label class="btn primary grow">📷 Take photo
+        <label class="btn primary grow">Take photo
           <input id="photoCamera" type="file" accept="image/*" capture="environment" hidden>
         </label>
-        <label class="btn grow">🖼 Choose
+        <label class="btn grow">Choose photo
           <input id="photoPick" type="file" accept="image/*" hidden>
         </label>
       </div>
@@ -76,17 +76,17 @@
       <label class="field">Barcode
         <div class="row">
           <input id="barcode" name="barcode" inputmode="numeric" autocomplete="off" placeholder="Scan or type (optional)">
-          <button type="button" class="btn" id="formScanBtn">▥ Scan</button>
+          <button type="button" class="btn" id="formScanBtn">Scan</button>
         </div>
       </label>
       <p id="barcodeNotice" class="notice" hidden></p>
 
-      <label class="field">Name *
+      <label class="field ac-wrap">Name *
         <input id="name" name="name" required maxlength="200" placeholder="e.g. Classic hoodie" autocomplete="off">
       </label>
       <div class="row">
-        <label class="field grow">Class <select id="category"></select></label>
-        <label class="field grow">Subclass <select id="subclass"></select></label>
+        <label class="field grow ac-wrap">Class <input id="category" maxlength="80" placeholder="e.g. Toys"></label>
+        <label class="field grow ac-wrap">Subclass <input id="subclass" maxlength="80" placeholder="e.g. Cars"></label>
       </div>
       <!-- New item: one line per size/colour, each with its own stock -->
       <fieldset class="field-group vbuilder" id="variantBuilder">
@@ -195,8 +195,8 @@
           <p class="muted">The first row is the headings. Only <strong>Name</strong> is required. One row per size / colour. Rows with the same Name become one product.</p>
           <p class="cols">Name · Class · Subclass · Size · Colour · Quantity · Price NPR · Price USD · Price INR · SKU · Barcode · Low stock level · In shop · Notes · Photo</p>
           <div class="row">
-            <a class="btn" href="/stock-import-template.csv" download>⬇ Download template</a>
-            <button type="button" class="btn" id="copyPrompt">📋 Copy Claude prompt</button>
+            <a class="btn" href="/stock-import-template.csv" download>Download template</a>
+            <button type="button" class="btn" id="copyPrompt">Copy Claude prompt</button>
           </div>
           <details class="prompt-box">
             <summary>Messy list? Let Claude fix it</summary>
@@ -206,7 +206,7 @@
         </li>
         <li>
           <h3>Add your sheet</h3>
-          <label class="btn block primary">📄 Choose Excel or CSV file
+          <label class="btn block primary">Choose Excel or CSV file
             <input id="importFile" type="file" accept=".xlsx,.csv,.tsv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" hidden>
           </label>
           <p id="importFileName" class="muted center"></p>
@@ -217,7 +217,7 @@
         <li>
           <h3>Photos <span class="muted">(optional)</span></h3>
           <p class="muted">Pictures placed inside the Excel sheet are used automatically. Or choose photo files here: each is matched to the row whose <strong>Photo</strong> column (or SKU / barcode) is the file name.</p>
-          <label class="btn block">🖼 Choose photos
+          <label class="btn block">Choose photos
             <input id="importPhotos" type="file" accept="image/*" multiple hidden>
           </label>
           <p id="importPhotoCount" class="muted center"></p>
@@ -252,7 +252,7 @@
         <div class="reticle"></div>
       </div>
       <p id="scanStatus" class="muted center">Point the camera at a barcode</p>
-      <label class="btn block" id="scanFileLabel" hidden>📷 Take a photo of the barcode instead
+      <label class="btn block" id="scanFileLabel" hidden>Take a photo of the barcode instead
         <input id="scanFile" type="file" accept="image/*" capture="environment" hidden>
       </label>
       <div class="row">
