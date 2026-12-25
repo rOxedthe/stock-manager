@@ -1,5 +1,6 @@
 // Quick Sale: find or scan items, take payment, receipt, end-of-day cash close.
 import { $, el, api, toast, showError, newRef, signOut } from '/common.js';
+import { scanCode } from '/camera.js';
 
 const rs = (n) => 'Rs ' + (Math.round(n * 100) / 100).toLocaleString('en-IN');
 const label = (i) => [i.name, [i.size, i.color].filter(Boolean).join(' / ')].filter(Boolean).join(' · ');
@@ -80,6 +81,13 @@ $('#sellSearch').addEventListener('keydown', (e) => {
   const list = items.filter((i) => [i.name, i.sku, i.barcode].some((v) => String(v ?? '').toLowerCase().includes(q)));
   const hit = exact || (list.length === 1 ? list[0] : null);
   if (hit) { add(hit); $('#sellSearch').value = ''; renderResults(); } else if (q) toast(list.length ? 'Several match: tap one' : 'No item with that code');
+});
+$('#sellScan').addEventListener('click', async () => {
+  const code = await scanCode();
+  if (!code) return;
+  const q = code.toLowerCase();
+  const hit = items.find((i) => i.barcode && i.barcode.toLowerCase() === q) || items.find((i) => i.sku && i.sku.toLowerCase() === q);
+  if (hit) { add(hit); toast(`Added ${label(hit)}`); } else toast(`No item with barcode ${code}`);
 });
 $('#clearCart').addEventListener('click', () => { if (!cart.length || confirm('Remove all items from this sale?')) { cart.length = 0; renderCart(); } });
 

@@ -1,4 +1,5 @@
 import { shrinkImage, autocomplete, icon } from '/common.js';
+import { takePhoto, useLiveCamera } from '/camera.js';
 // Stock Manager front end (no build step).
 const $ = (s) => document.querySelector(s);
 
@@ -391,7 +392,9 @@ function openForm(item = null, prefill = {}) {
 async function onPhotoChosen(e) {
   const file = e.target.files[0];
   e.target.value = '';
-  if (!file) return;
+  if (file) await usePhoto(file);
+}
+async function usePhoto(file) {
   state.photoBlob = await shrinkImage(file);
   setPhotoPreview(URL.createObjectURL(state.photoBlob));
   // If the photo shows a barcode and the field is empty, fill it in automatically.
@@ -401,6 +404,13 @@ async function onPhotoChosen(e) {
   }
 }
 $('#photoCamera').addEventListener('change', onPhotoChosen);
+// On a PC the file input cannot open the webcam, so open our own camera window instead.
+$('#photoCamera').closest('label').addEventListener('click', async (e) => {
+  if (!useLiveCamera()) return;
+  e.preventDefault();
+  const blob = await takePhoto();
+  if (blob) await usePhoto(blob);
+});
 $('#photoPick').addEventListener('change', onPhotoChosen);
 
 async function checkBarcode() {

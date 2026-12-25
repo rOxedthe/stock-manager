@@ -439,3 +439,10 @@ body[data-role="admin"] section.admin-only { display: block !important; }
   .sell-jump:not([hidden]) { display: block; position: fixed; left: 12px; right: 12px; bottom: calc(76px + var(--safe-b, 0px)); z-index: 25;
     font: inherit; font-weight: 750; padding: 14px; border: 0; border-radius: var(--radius-sm); background: var(--brand); color: #fff; box-shadow: 0 8px 24px rgba(16,19,26,.25); }
 }
+
+/* live camera window (PC webcam / phone) */
+.cam-sheet { z-index: 70; }
+.cam-wrap { aspect-ratio: 4 / 3; max-height: 62vh; }
+.cam-sheet .row { margin-top: 10px; }
+.scan-btn { white-space: nowrap; }
+.dark .btn.primary { background: var(--brand); border-color: var(--brand); color: #fff; }

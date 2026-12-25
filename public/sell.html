@@ -24,7 +24,8 @@
       <section class="panel" aria-labelledby="h-find">
         <h2 id="h-find">Find item</h2>
         <label class="sr-only" for="sellSearch">Search or scan</label>
-        <input id="sellSearch" type="search" placeholder="Type a name, or scan a barcode and press Enter" autocomplete="off" autofocus>
+        <div class="row flush"><input id="sellSearch" class="grow" type="search" placeholder="Type a name, or scan a barcode and press Enter" autocomplete="off" autofocus>
+        <button type="button" class="btn scan-btn" id="sellScan">Scan with camera</button></div>
         <ul id="sellResults" class="sell-results"></ul>
       </section>
 
