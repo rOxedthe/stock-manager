@@ -141,7 +141,7 @@ test('upgrading a database from the original single-table version keeps every it
   const items = db.prepare('SELECT i.name, i.quantity, i.barcode, i.active, p.name pname FROM items i JOIN products p ON p.id = i.product_id ORDER BY i.id').all();
   assert.deepEqual(items.map((i) => [i.name, i.quantity, i.barcode, i.active, i.pname]), [['Old hoodie', 7, '123', 1, 'Old hoodie'], ['Old tee', 2, null, 1, 'Old tee']]);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM stock_movements').get().n, 1);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 5);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 6);
   db.close();
   fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -208,4 +208,24 @@ test('stock CSV export works and neutralises spreadsheet formulas', async () => 
   assert.match(r.headers.get('content-type'), /text\/csv/);
   assert.ok(r.data.includes(`"'=HYPERLINK(""http://evil"")"`));
   assert.equal((await t.anon().get('/api/reports/export/items.csv')).status, 401);
+});
+
+test('classes and subclasses: create, used by items, filter, rename everywhere, delete only when empty', async () => {
+  let tree = (await staff.post('/api/classes', { name: 'Clothing' })).data;
+  const clothing = tree.find((c) => c.name === 'Clothing');
+  tree = (await staff.post('/api/classes', { name: 'Hoodies', parent_id: clothing.id })).data;
+  assert.equal((await staff.post('/api/classes', { name: 'clothing' })).status, 409);
+  const hoodies = tree.find((c) => c.id === clothing.id).children[0];
+  assert.equal((await staff.post('/api/classes', { name: 'X', parent_id: hoodies.id })).status, 400);
+  const it = await seedItem(staff, { name: 'Class hoodie', extra: { category: 'Clothing', subclass: 'Hoodies' } });
+  await seedItem(staff, { name: 'Typed new', extra: { category: 'Caps', subclass: 'Snapback' } });
+  tree = (await staff.get('/api/classes')).data;
+  assert.equal(tree.find((c) => c.name === 'Caps').children[0].name, 'Snapback', 'typed classes are added to the list');
+  assert.equal((await staff.get('/api/items?category=Clothing&subclass=Hoodies')).data.length, 1);
+  assert.equal((await staff.del(`/api/classes/${hoodies.id}`)).status, 409);
+  await staff.patch(`/api/classes/${hoodies.id}`, { name: 'Sweatshirts' });
+  assert.equal((await staff.get(`/api/items/${it.id}`)).data.subclass, 'Sweatshirts');
+  await staff.del(`/api/items/${it.id}`);
+  assert.equal((await staff.get('/api/products')).data.some((p) => p.id === it.product_id), false, 'empty product removed');
+  assert.equal((await staff.del(`/api/classes/${clothing.id}`)).status, 200);
 });

@@ -31,7 +31,7 @@ function parseItem(body, { partial }) {
     out.name = str(body.name, 200);
     if (!out.name) throw new HttpError(400, 'Name is required');
   }
-  for (const [k, max] of [['category', 80], ['sku', 80], ['size', 40], ['color', 40], ['notes', 2000]]) {
+  for (const [k, max] of [['category', 80], ['subclass', 80], ['sku', 80], ['size', 40], ['color', 40], ['notes', 2000]]) {
     if (!partial || has(k)) out[k] = str(body[k], max);
   }
   if (!partial || has('barcode')) out.barcode = str(body.barcode, 64) || null;
@@ -99,6 +99,14 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
   };
 
   const getItem = db.prepare('SELECT * FROM items WHERE id = ?');
+  /** Makes sure an item's class / subclass appear in the managed list (typed or imported names are added). */
+  const ensureClass = (cls, subcls) => {
+    if (!cls) return;
+    db.prepare('INSERT OR IGNORE INTO categories (name, parent_id) VALUES (?, NULL)').run(cls);
+    if (!subcls) return;
+    const p = db.prepare('SELECT id FROM categories WHERE parent_id IS NULL AND name = ?').get(cls);
+    db.prepare('INSERT OR IGNORE INTO categories (name, parent_id) VALUES (?, ?)').run(subcls, p.id);
+  };
   const present = (rows) => {
     const list = Array.isArray(rows) ? rows : [rows];
     const ids = list.map((r) => r.id);
@@ -226,12 +234,74 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
       params.push(q);
     }
     if (category) { where.push('category = ? COLLATE NOCASE'); params.push(category); }
+    const subclass = str(req.query.subclass, 80);
+    if (subclass) { where.push('subclass = ? COLLATE NOCASE'); params.push(subclass); }
     const sql = `SELECT * FROM items ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY updated_at DESC, id DESC LIMIT 500`;
     res.json(present(db.prepare(sql).all(...params)));
   });
 
   stock.get('/categories', (_req, res) => {
     res.json(db.prepare("SELECT DISTINCT category FROM items WHERE category <> '' ORDER BY category COLLATE NOCASE").all().map((r) => r.category));
+  });
+
+  // ---- Classes and subclasses ----
+  const classTree = () => {
+    const rows = db.prepare(
+      `SELECT c.*, (SELECT COUNT(*) FROM items i WHERE CASE WHEN c.parent_id IS NULL THEN i.category = c.name COLLATE NOCASE
+         ELSE i.subclass = c.name COLLATE NOCASE AND i.category = (SELECT name FROM categories p WHERE p.id = c.parent_id) COLLATE NOCASE END) items
+       FROM categories c ORDER BY c.name COLLATE NOCASE`,
+    ).all();
+    return rows.filter((r) => r.parent_id == null).map((r) => ({
+      id: r.id, name: r.name, items: r.items,
+      children: rows.filter((x) => x.parent_id === r.id).map((x) => ({ id: x.id, name: x.name, items: x.items })),
+    }));
+  };
+  const getClass = (id) => {
+    const c = db.prepare('SELECT * FROM categories WHERE id = ?').get(parseId(id));
+    if (!c) throw new HttpError(404, 'Class not found');
+    return c;
+  };
+  stock.get('/classes', (_req, res) => res.json(classTree()));
+  stock.post('/classes', (req, res) => {
+    const name = str(req.body?.name, 80);
+    if (!name) throw new HttpError(400, 'Enter a name');
+    const parent = req.body?.parent_id ? getClass(req.body.parent_id) : null;
+    if (parent?.parent_id) throw new HttpError(400, 'A subclass cannot have its own subclasses');
+    const dup = db.prepare('SELECT 1 FROM categories WHERE coalesce(parent_id, 0) = ? AND name = ?').get(parent?.id ?? 0, name);
+    if (dup) throw new HttpError(409, `"${name}" already exists`);
+    const id = Number(db.prepare('INSERT INTO categories (name, parent_id) VALUES (?, ?)').run(name, parent?.id ?? null).lastInsertRowid);
+    audit(req, 'class.create', 'class', id, { name, parent: parent?.name });
+    res.status(201).json(classTree());
+  });
+  stock.patch('/classes/:id', (req, res) => {
+    const c = getClass(req.params.id);
+    const name = str(req.body?.name, 80);
+    if (!name) throw new HttpError(400, 'Enter a name');
+    if (db.prepare('SELECT 1 FROM categories WHERE coalesce(parent_id, 0) = ? AND name = ? AND id <> ?').get(c.parent_id ?? 0, name, c.id)) {
+      throw new HttpError(409, `"${name}" already exists`);
+    }
+    // Renaming also renames it on every item, in one go.
+    tx(db, () => {
+      db.prepare('UPDATE categories SET name = ? WHERE id = ?').run(name, c.id);
+      if (c.parent_id == null) {
+        db.prepare("UPDATE items SET category = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE category = ? COLLATE NOCASE").run(name, c.name);
+        db.prepare('UPDATE products SET category = ? WHERE category = ? COLLATE NOCASE').run(name, c.name);
+      } else {
+        const parent = getClass(c.parent_id);
+        db.prepare("UPDATE items SET subclass = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE subclass = ? COLLATE NOCASE AND category = ? COLLATE NOCASE").run(name, c.name, parent.name);
+      }
+    });
+    audit(req, 'class.rename', 'class', c.id, { from: c.name, to: name });
+    res.json(classTree());
+  });
+  stock.delete('/classes/:id', (req, res) => {
+    const c = getClass(req.params.id);
+    const node = classTree().flatMap((x) => [x, ...x.children.map((k) => ({ ...k, parent: x }))]).find((x) => x.id === c.id);
+    const used = node.items;
+    if (used) throw new HttpError(409, `${used} item${used === 1 ? ' is' : 's are'} in "${c.name}". Move or delete ${used === 1 ? 'it' : 'them'} first.`);
+    db.prepare('DELETE FROM categories WHERE id = ? OR parent_id = ?').run(c.id, c.id);
+    audit(req, 'class.delete', 'class', c.id, { name: c.name });
+    res.json(classTree());
   });
 
   stock.get('/items/barcode/:code', (req, res) => {
@@ -267,10 +337,11 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
           productId = Number(db.prepare('INSERT INTO products (name, category, description) VALUES (?, ?, ?)').run(f.name, f.category, f.notes).lastInsertRowid);
         }
         const info = db.prepare(
-          `INSERT INTO items (name, category, sku, barcode, size, color, quantity, notes, photo, product_id, active, reorder_level, client_ref)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).run(f.name, f.category, f.sku, f.barcode, f.size, f.color, f.quantity, f.notes, photo, productId, f.active ?? 1, f.reorder_level ?? 0, ref);
+          `INSERT INTO items (name, category, subclass, sku, barcode, size, color, quantity, notes, photo, product_id, active, reorder_level, client_ref)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(f.name, f.category, f.subclass, f.sku, f.barcode, f.size, f.color, f.quantity, f.notes, photo, productId, f.active ?? 1, f.reorder_level ?? 0, ref);
         const id = Number(info.lastInsertRowid);
+        ensureClass(f.category, f.subclass);
         if (f.quantity > 0) db.prepare('INSERT INTO stock_movements (item_id, delta, reason) VALUES (?, ?, ?)').run(id, f.quantity, 'Initial stock');
         writePrices(id, prices);
         return { id };
@@ -301,6 +372,8 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
           db.prepare(`UPDATE items SET ${cols.map((c) => `${c} = ?`).join(', ')}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`)
             .run(...cols.map((c) => f[c]), id);
         }
+        const now = getItem.get(id);
+        ensureClass(now.category, now.subclass);
         if (prices) writePrices(id, prices);
       });
       if (newPhoto) removePhoto(existing.photo);
@@ -351,7 +424,13 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
        WHERE oi.item_id = ? AND o.status IN ('pending','confirmed','packed','shipped') LIMIT 1`,
     ).get(id);
     if (open) throw new HttpError(409, `This item is on open order ${open.number}. Finish or cancel that order first, or hide the item from the shop instead.`);
-    db.prepare('DELETE FROM items WHERE id = ?').run(id);
+    tx(db, () => {
+      db.prepare('DELETE FROM items WHERE id = ?').run(id);
+      // Last size/colour gone: remove the empty product so no blank listing is left behind.
+      if (existing.product_id && !db.prepare('SELECT 1 FROM items WHERE product_id = ?').get(existing.product_id)) {
+        db.prepare('DELETE FROM products WHERE id = ?').run(existing.product_id);
+      }
+    });
     removePhoto(existing.photo);
     audit(req, 'item.delete', 'item', id, { name: existing.name });
     res.status(204).end();
@@ -433,7 +512,7 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
         const out = { row: r.row, name: r.name ?? '', size: r.size ?? '', color: r.color ?? '', quantity: 0, price: '', photo: '', status: 'new', message: '' };
         try {
           const item = parseItem({
-            name: r.name, category: r.category, size: r.size, color: r.color, sku: r.sku, barcode: r.barcode, notes: r.notes,
+            name: r.name, category: r.category, subclass: r.subclass, size: r.size, color: r.color, sku: r.sku, barcode: r.barcode, notes: r.notes,
             quantity: cleanNum(r.quantity, 'Quantity'), reorder_level: cleanNum(r.reorder_level, 'Low stock level'),
           }, { partial: false });
           item.active = yesNo(r.active);
@@ -487,9 +566,10 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
           if (!pid) pid = Number(db.prepare('INSERT INTO products (name, category, description) VALUES (?, ?, ?)').run(it.name, it.category, it.notes).lastInsertRowid);
           productOf.set(k, pid);
           const id = Number(db.prepare(
-            `INSERT INTO items (name, category, sku, barcode, size, color, quantity, notes, photo, product_id, active, reorder_level)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          ).run(it.name, it.category, it.sku, it.barcode, it.size, it.color, it.quantity, it.notes, x.photoName ?? null, pid, it.active, it.reorder_level ?? 0).lastInsertRowid);
+            `INSERT INTO items (name, category, subclass, sku, barcode, size, color, quantity, notes, photo, product_id, active, reorder_level)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ).run(it.name, it.category, it.subclass, it.sku, it.barcode, it.size, it.color, it.quantity, it.notes, x.photoName ?? null, pid, it.active, it.reorder_level ?? 0).lastInsertRowid);
+          ensureClass(it.category, it.subclass);
           if (it.quantity > 0) db.prepare('INSERT INTO stock_movements (item_id, delta, reason) VALUES (?, ?, ?)').run(id, it.quantity, 'Imported from Excel');
           writePrices(id, x.prices);
         }

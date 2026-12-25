@@ -1,4 +1,4 @@
-﻿Name,Category,Size,Colour,Quantity,Price NPR,Price USD,Price INR,SKU,Barcode,Low stock level,In shop,Notes,Photo
-Ronin Hoodie,Hoodie,M,Black,5,3500,,,RH-M-BLK,,2,yes,Heavy cotton,ronin-hoodie-black.jpg
-Ronin Hoodie,Hoodie,L,Black,3,3500,,,RH-L-BLK,,2,yes,Heavy cotton,ronin-hoodie-black.jpg
-Ronin Tee,T-shirt,Free size,White,10,1500,,,,,,yes,,
+﻿Name,Class,Subclass,Size,Colour,Quantity,Price NPR,Price USD,Price INR,SKU,Barcode,Low stock level,In shop,Notes,Photo
+Ronin Hoodie,Clothing,Hoodies,M,Black,5,3500,,,RH-M-BLK,,2,yes,Heavy cotton,ronin-hoodie-black.jpg
+Ronin Hoodie,Clothing,Hoodies,L,Black,3,3500,,,RH-L-BLK,,2,yes,Heavy cotton,ronin-hoodie-black.jpg
+Ronin Tee,Clothing,T-shirts,Free size,White,10,1500,,,,,,yes,,
