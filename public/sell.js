@@ -135,9 +135,12 @@ function showReceipt(s) {
     row('Paid by', PAY[s.payment]),
     s.change != null ? row('Change', rs(s.change)) : '',
     s.status === 'void' ? el('p', { className: 'error', textContent: 'This sale was cancelled.' }) : '',
+    ...(s.returns ?? []).map((x) => row(`Returned ${x.number}`, '- ' + rs(x.refund), 'rc-ret')),
     el('p', { className: 'muted center', textContent: 'Thank you!' }));
   $('#whatsReceipt').href = 'https://wa.me/?text=' + encodeURIComponent(receiptText(s));
-  $('#voidSale').hidden = document.body.dataset.role !== 'admin' || s.status === 'void';
+  $('#voidSale').hidden = document.body.dataset.role !== 'admin' || s.status === 'void' || (s.returns ?? []).length > 0;
+  $('#returnBox').hidden = true;
+  $('#returnBtn').hidden = s.status === 'void' || s.items.every((l) => l.returned >= l.quantity);
   $('#receiptSheet').hidden = false;
 }
 $('#receiptClose').addEventListener('click', () => { $('#receiptSheet').hidden = true; $('#sellSearch').focus(); });
@@ -152,20 +155,27 @@ async function loadDay() {
   try {
     const [d, sales] = await Promise.all([api('/api/store/day'), api('/api/store/sales')]);
     $('#daySummary').textContent = `${d.sales} sale${d.sales === 1 ? '' : 's'} · ${rs(d.total)} (cash ${rs(d.cash)} · QR ${rs(d.qr)} · card ${rs(d.card)})`;
+    renderSales(sales);
+    if (!sales.length) $('#todaySales').replaceChildren(el('li', { className: 'muted', textContent: 'No sales yet today.' }));
+    $('#daySummary').textContent += d.refunds ? ` · refunds ${rs(d.refunds)}` : '';
+    renderCloses(d);
+  } catch (e) { toast(e.message); }
+}
+function renderSales(sales) {
     $('#todaySales').replaceChildren(...sales.map((s) => {
       const b = el('button', { type: 'button', className: 'sale-row' + (s.status === 'void' ? ' void' : '') },
-        el('span', { textContent: `${s.number} · ${new Date(s.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` }),
+        el('span', { textContent: `${s.number} · ${new Date(s.created_at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` }),
         el('span', { className: 'muted', textContent: s.items.map((l) => `${l.quantity} x ${l.name}`).join(', ') }),
         el('strong', { textContent: (s.status === 'void' ? 'Cancelled · ' : '') + `${rs(s.total)} ${PAY[s.payment]}` }));
       b.addEventListener('click', () => showReceipt(s));
       return el('li', {}, b);
     }));
-    if (!sales.length) $('#todaySales').replaceChildren(el('li', { className: 'muted', textContent: 'No sales yet today.' }));
+}
+function renderCloses(d) {
     $('#closes').replaceChildren(...d.closes.map((c) => el('li', { className: c.difference === 0 ? '' : 'off' },
       `${new Date(c.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} by ${c.staff ?? ''}: expected ${rs(c.expected)}, counted ${rs(c.counted)}, `,
       el('strong', { textContent: c.difference === 0 ? 'exact' : c.difference > 0 ? `${rs(c.difference)} extra` : `${rs(-c.difference)} short` }),
       c.note ? ` · ${c.note}` : '')));
-  } catch (e) { toast(e.message); }
 }
 $('#closeForm').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -178,3 +188,55 @@ $('#closeForm').addEventListener('submit', async (e) => {
 
 $('#sellJump').addEventListener('click', () => $('#h-cart').scrollIntoView({ behavior: 'smooth' }));
 loadItems(); loadDay(); renderCart();
+
+// ---- Returns / exchanges (from a receipt) ----
+let rpay = 'cash';
+const rRef = { v: newRef() };
+function openReturn(s) {
+  $('#returnBox').hidden = false; $('#returnBtn').hidden = true;
+  showError($('#returnError'), '');
+  $('#returnLines').replaceChildren(...s.items.map((l) => {
+    const left = l.quantity - (l.returned || 0);
+    const n = el('input', { type: 'number', min: 0, max: left, step: 1, value: 0, className: 'r-qty', disabled: !left, ariaLabel: `Return how many ${l.name}` });
+    const shelf = el('select', { className: 'r-shelf', ariaLabel: 'Condition' }, el('option', { value: '1', textContent: 'Back on the shelf' }), el('option', { value: '0', textContent: 'Damaged (not back in stock)' }));
+    n.dataset.line = l.id;
+    return el('li', { className: 'return-line' },
+      el('span', {}, el('strong', { textContent: `${l.name}${l.variant ? ` (${l.variant})` : ''}` }),
+        el('small', { className: 'muted', textContent: left ? `bought ${l.quantity}${l.returned ? `, ${l.returned} already returned` : ''}` : 'all returned already' })),
+      n, shelf);
+  }));
+}
+document.querySelectorAll('[data-rpay]').forEach((b) => b.addEventListener('click', () => {
+  rpay = b.dataset.rpay;
+  document.querySelectorAll('[data-rpay]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+}));
+$('#returnBtn').addEventListener('click', () => openReturn(lastSale));
+$('#returnSave').addEventListener('click', async () => {
+  const items = [...$('#returnLines').querySelectorAll('li')].map((li) => {
+    const n = li.querySelector('.r-qty');
+    return { sale_item_id: Number(n.dataset.line), quantity: Number(n.value), restock: li.querySelector('.r-shelf').value === '1' };
+  }).filter((x) => x.quantity > 0);
+  if (!items.length) return showError($('#returnError'), 'Set how many of an item come back.');
+  const btn = $('#returnSave'); btn.disabled = true;
+  try {
+    const r = await api('/api/store/returns', { method: 'POST', body: { sale_id: lastSale.id, items, method: rpay, reason: $('#returnReason').value, client_ref: rRef.v } });
+    rRef.v = newRef(); $('#returnReason').value = '';
+    showReceipt(r.sale);
+    toast(`Return ${r.number} saved: give back ${rs(r.refund)} by ${PAY[rpay]}`);
+    loadItems(); loadDay();
+  } catch (e) { showError($('#returnError'), e.message); } finally { btn.disabled = false; }
+});
+
+$('#findSale').addEventListener('keydown', async (e) => {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  const q = $('#findSale').value.trim();
+  if (!q) return;
+  try {
+    const found = await api(`/api/store/sales?q=${encodeURIComponent(q)}`);
+    if (!found.length) return toast('No receipt found');
+    if (found.length === 1) return showReceipt(found[0]);
+    renderSales(found);
+    toast(`${found.length} receipts found`);
+  } catch (err) { toast(err.message); }
+});

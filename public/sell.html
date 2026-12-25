@@ -68,9 +68,10 @@
 
     <section class="panel" aria-labelledby="h-today">
       <div class="row between flush wrap"><h2 id="h-today">Today</h2><span id="daySummary" class="muted"></span></div>
+      <div class="row flush"><input id="findSale" type="search" class="grow" placeholder="Find an older receipt: number (e.g. 12) or customer, then Enter" autocomplete="off"></div>
       <ul id="todaySales" class="sales-list"></ul>
       <h3>Close the day</h3>
-      <p class="muted">Count the cash in the drawer. The app compares it with today's cash sales.</p>
+      <p class="muted">Count the cash in the drawer. The app compares it with today's cash sales minus cash refunds.</p>
       <form id="closeForm" class="row wrap">
         <label class="field grow">Cash in drawer at start <input id="float" type="number" min="0" step="1" inputmode="decimal" placeholder="0"></label>
         <label class="field grow">Cash counted now <input id="counted" type="number" min="0" step="1" inputmode="decimal" required></label>
@@ -92,6 +93,20 @@
       <div class="row no-print">
         <button type="button" class="btn grow" id="printReceipt">Print receipt</button>
         <a class="btn grow" id="whatsReceipt" target="_blank" rel="noopener">Send on WhatsApp</a>
+      </div>
+      <button type="button" class="btn block no-print" id="returnBtn" hidden>Return or exchange items</button>
+      <div id="returnBox" class="return-box no-print" hidden>
+        <h3>Return or exchange</h3>
+        <p class="muted">Tick what the customer brings back. For an exchange, save the return here, then sell the new item as a normal sale.</p>
+        <ul id="returnLines" class="return-lines"></ul>
+        <div class="pay" role="group" aria-label="Refund by">
+          <button type="button" data-rpay="cash" aria-pressed="true">Cash back</button>
+          <button type="button" data-rpay="qr" aria-pressed="false">QR back</button>
+          <button type="button" data-rpay="card" aria-pressed="false">Card back</button>
+        </div>
+        <label class="field">Reason <input id="returnReason" maxlength="200" placeholder="e.g. Wrong size"></label>
+        <p id="returnError" class="error" role="alert" hidden></p>
+        <button type="button" class="btn primary block" id="returnSave">Save return</button>
       </div>
       <button type="button" class="btn ghost block no-print danger-text" id="voidSale" hidden>Cancel this sale (put items back in stock)</button>
     </div>

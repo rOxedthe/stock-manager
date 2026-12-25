@@ -315,6 +315,30 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
     res.json(classTree());
   });
 
+  // Give every item without a barcode its own shop barcode (EAN-13 starting with 20,
+  // the range kept for in-store codes), so labels can be printed and scanned at the counter.
+  stock.post('/items/assign-barcodes', (req, res) => {
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(Number).filter(Number.isInteger) : null;
+    const ean = (id) => {
+      const d = '20' + String(id).padStart(10, '0');
+      const sum = [...d].reduce((n, c, i) => n + Number(c) * (i % 2 ? 3 : 1), 0);
+      return d + ((10 - (sum % 10)) % 10);
+    };
+    const done = tx(db, () => {
+      const rows = db.prepare("SELECT id FROM items WHERE barcode IS NULL OR barcode = ''").all().filter((r) => !ids || ids.includes(r.id));
+      let n = 0;
+      for (const r of rows) {
+        const code = ean(r.id);
+        if (db.prepare('SELECT 1 FROM items WHERE barcode = ?').get(code)) continue;
+        db.prepare(`UPDATE items SET barcode = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`).run(code, r.id);
+        n++;
+      }
+      return n;
+    });
+    audit(req, 'item.assign_barcodes', 'item', null, { count: done });
+    res.json({ assigned: done });
+  });
+
   stock.get('/items/barcode/:code', (req, res) => {
     const row = db.prepare('SELECT * FROM items WHERE barcode = ?').get(str(req.params.code, 64));
     if (!row) throw new HttpError(404, 'No item with that barcode');

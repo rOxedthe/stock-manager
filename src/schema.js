@@ -305,7 +305,66 @@ const V7 = `
   );
 `;
 
-export const SCHEMA_VERSION = 7;
+// v8: deliveries from suppliers, and returns / exchanges.
+const V8 = `
+  CREATE TABLE suppliers (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT NOT NULL COLLATE NOCASE UNIQUE,
+    phone      TEXT NOT NULL DEFAULT '',
+    note       TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (${NOW})
+  );
+  CREATE TABLE deliveries (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    number      TEXT NOT NULL UNIQUE,
+    supplier_id INTEGER REFERENCES suppliers(id) ON DELETE SET NULL,
+    invoice     TEXT NOT NULL DEFAULT '',
+    note        TEXT NOT NULL DEFAULT '',
+    total_cost  INTEGER,
+    user_id     INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    client_ref  TEXT,
+    created_at  TEXT NOT NULL DEFAULT (${NOW})
+  );
+  CREATE UNIQUE INDEX idx_deliveries_ref ON deliveries(client_ref) WHERE client_ref IS NOT NULL;
+  CREATE TABLE delivery_items (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    delivery_id INTEGER NOT NULL REFERENCES deliveries(id) ON DELETE CASCADE,
+    item_id     INTEGER REFERENCES items(id) ON DELETE SET NULL,
+    name        TEXT NOT NULL,
+    variant     TEXT NOT NULL DEFAULT '',
+    quantity    INTEGER NOT NULL CHECK (quantity > 0),
+    unit_cost   INTEGER
+  );
+  CREATE INDEX idx_delivery_items_d ON delivery_items(delivery_id);
+  CREATE TABLE returns (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    number     TEXT NOT NULL UNIQUE,
+    sale_id    INTEGER REFERENCES sales(id) ON DELETE SET NULL,
+    method     TEXT NOT NULL CHECK (method IN ('cash','qr','card')),
+    refund     INTEGER NOT NULL,
+    reason     TEXT NOT NULL DEFAULT '',
+    user_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    client_ref TEXT,
+    created_at TEXT NOT NULL DEFAULT (${NOW})
+  );
+  CREATE UNIQUE INDEX idx_returns_ref ON returns(client_ref) WHERE client_ref IS NOT NULL;
+  CREATE INDEX idx_returns_sale ON returns(sale_id);
+  CREATE TABLE return_items (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    return_id    INTEGER NOT NULL REFERENCES returns(id) ON DELETE CASCADE,
+    sale_item_id INTEGER REFERENCES sale_items(id) ON DELETE SET NULL,
+    item_id      INTEGER REFERENCES items(id) ON DELETE SET NULL,
+    name         TEXT NOT NULL,
+    variant      TEXT NOT NULL DEFAULT '',
+    quantity     INTEGER NOT NULL CHECK (quantity > 0),
+    refund       INTEGER NOT NULL,
+    unit_cost    INTEGER,
+    restock      INTEGER NOT NULL DEFAULT 1
+  );
+  CREATE INDEX idx_return_items_si ON return_items(sale_item_id);
+`;
+
+export const SCHEMA_VERSION = 8;
 
 /** Bring the database up to date. `version` reads/writes the schema version ({ get, set }). */
 export function migrateSchema(db, version) {
@@ -325,4 +384,5 @@ export function migrateSchema(db, version) {
   step(5, () => db.exec(V5));
   step(6, () => db.exec(V6));
   step(7, () => db.exec(V7));
+  step(8, () => db.exec(V8));
 }

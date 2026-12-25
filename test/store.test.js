@@ -74,3 +74,51 @@ test('stock count: saved as you go, apply changes only what differs', async () =
   assert.equal((await staff.put(`/api/store/counts/${c.id}/lines/${a.id}`, { counted: 1 })).status, 409);
   assert.equal((await staff.get('/api/store/counts/open')).data, null);
 });
+
+test('returns: refund what was paid, stock back, cannot return more than sold, cash drawer adjusts', async () => {
+  const it = await seedItem(staff, { name: 'Return tee', quantity: 5, prices: { NPR: 1000 } });
+  const s = (await staff.post('/api/store/sales', { items: [{ item_id: it.id, quantity: 2 }], payment: 'cash', discount: { type: 'amount', value: 200 } })).data;
+  const day0 = (await staff.get('/api/store/day')).data;
+  const line = s.items[0];
+  const r = await staff.post('/api/store/returns', { sale_id: s.id, method: 'cash', reason: 'Too small', items: [{ sale_item_id: line.id, quantity: 1 }], client_ref: 'ret-ref-00001' });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.equal(r.data.refund, 900, 'refund is the price after the discount');
+  assert.match(r.data.number, /^RT-\d{6}$/);
+  assert.equal((await staff.post('/api/store/returns', { sale_id: s.id, method: 'cash', items: [{ sale_item_id: line.id, quantity: 1 }], client_ref: 'ret-ref-00001' })).status, 200, 'saved once');
+  assert.equal(await qty(it.id), 4);
+  assert.equal(r.data.sale.items[0].returned, 1);
+  // Damaged: refund but not back on the shelf.
+  await staff.post('/api/store/returns', { sale_id: s.id, method: 'qr', items: [{ sale_item_id: line.id, quantity: 1, restock: false }] });
+  assert.equal(await qty(it.id), 4);
+  assert.equal((await staff.post('/api/store/returns', { sale_id: s.id, method: 'cash', items: [{ sale_item_id: line.id, quantity: 1 }] })).status, 409);
+  const day1 = (await staff.get('/api/store/day')).data;
+  assert.equal(day1.cash_in_drawer, day0.cash_in_drawer - 900);
+  assert.equal((await staff.get(`/api/store/sales?q=${s.number}`)).data[0].id, s.id);
+});
+
+test('deliveries: stock up, supplier saved, average cost for admins, staff cannot set cost', async () => {
+  const fd = new FormData();
+  for (const [k, v] of Object.entries({ name: 'Delivery cap', quantity: '10', cost: '100' })) fd.append(k, v);
+  const it = (await admin.raw('POST', '/api/items', fd)).data;
+  const d = await admin.post('/api/store/deliveries', { supplier: 'KTM Nepal', invoice: 'INV-7', items: [{ item_id: it.id, quantity: 10, unit_cost: 200 }], client_ref: 'del-ref-00001' });
+  assert.equal(d.status, 201, JSON.stringify(d.data));
+  assert.equal(d.data.total_cost, 2000);
+  assert.equal((await admin.post('/api/store/deliveries', { items: [{ item_id: it.id, quantity: 10 }], client_ref: 'del-ref-00001' })).status, 200);
+  const after = (await admin.get(`/api/items/${it.id}`)).data;
+  assert.deepEqual([after.quantity, after.cost], [20, 150]);
+  const s = await staff.post('/api/store/deliveries', { supplier: 'ktm nepal', items: [{ item_id: it.id, quantity: 1, unit_cost: 1 }] });
+  assert.equal(s.data.total_cost, undefined);
+  assert.equal((await admin.get(`/api/items/${it.id}`)).data.cost, 150, 'staff cost ignored');
+  const sup = (await staff.get('/api/store/suppliers')).data;
+  assert.equal(sup.filter((x) => x.name.toLowerCase() === 'ktm nepal').length, 1);
+  assert.equal(sup.find((x) => x.name === 'KTM Nepal').deliveries, 2);
+});
+
+test('assign barcodes: shop EAN-13 codes, only to items without one', async () => {
+  const a = await seedItem(staff, { name: 'No code', quantity: 1 });
+  const r = await staff.post('/api/items/assign-barcodes', { ids: [a.id] });
+  assert.equal(r.data.assigned, 1);
+  const code = (await staff.get(`/api/items/${a.id}`)).data.barcode;
+  assert.match(code, /^20\d{11}$/);
+  assert.equal((await staff.post('/api/items/assign-barcodes', { ids: [a.id] })).data.assigned, 0);
+});
