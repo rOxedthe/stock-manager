@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111827">
+  <title>Sell - Stock Manager</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Ronin Stock">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="topbar">
+    <h1>Sell</h1>
+    <nav aria-label="Main" class="nav"><button type="button" class="btn ghost" id="signOut">Sign out</button></nav>
+  </header>
+  <main id="main" class="wide">
+    <div class="sell-grid">
+      <section class="panel" aria-labelledby="h-find">
+        <h2 id="h-find">Find item</h2>
+        <label class="sr-only" for="sellSearch">Search or scan</label>
+        <input id="sellSearch" type="search" placeholder="Type a name, or scan a barcode and press Enter" autocomplete="off" autofocus>
+        <ul id="sellResults" class="sell-results"></ul>
+      </section>
+
+      <section class="panel" aria-labelledby="h-cart">
+        <div class="row between flush"><h2 id="h-cart">This sale</h2><button type="button" class="btn ghost" id="clearCart">Clear</button></div>
+        <ul id="cart" class="cart"></ul>
+        <p id="cartEmpty" class="muted">No items yet. Tap an item on the left to add it.</p>
+        <div class="row">
+          <label class="field grow">Discount
+            <span class="row flush"><input id="discValue" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0">
+            <select id="discType" aria-label="Discount type"><option value="amount">Rs</option><option value="percent">%</option></select></span>
+          </label>
+          <label class="field grow">Reason <input id="discReason" maxlength="200" placeholder="e.g. Regular customer"></label>
+        </div>
+        <div class="totals">
+          <div><span>Subtotal</span><strong id="tSub">Rs 0</strong></div>
+          <div><span>Discount</span><strong id="tDisc">Rs 0</strong></div>
+          <div class="grand"><span>Total</span><strong id="tTotal">Rs 0</strong></div>
+        </div>
+        <div class="pay" role="group" aria-label="Payment">
+          <button type="button" data-pay="cash" aria-pressed="true">Cash</button>
+          <button type="button" data-pay="qr" aria-pressed="false">QR</button>
+          <button type="button" data-pay="card" aria-pressed="false">Card</button>
+        </div>
+        <div class="row" id="cashRow">
+          <label class="field grow">Cash given <input id="cashGiven" type="number" min="0" step="1" inputmode="decimal" placeholder="Rs"></label>
+          <div class="field grow change"><span>Change to give</span><strong id="tChange">-</strong></div>
+        </div>
+        <div class="row">
+          <label class="field grow">Customer (optional) <input id="customer" maxlength="100" placeholder="Name or phone"></label>
+          <label class="field grow">Note (optional) <input id="saleNote" maxlength="300"></label>
+        </div>
+        <p id="sellError" class="error" role="alert" hidden></p>
+        <button type="button" class="btn primary block big" id="completeSale">Complete sale</button>
+      </section>
+    </div>
+    <button type="button" class="sell-jump" id="sellJump" hidden></button>
+    <div hidden>
+    </div>
+
+    <section class="panel" aria-labelledby="h-today">
+      <div class="row between flush wrap"><h2 id="h-today">Today</h2><span id="daySummary" class="muted"></span></div>
+      <ul id="todaySales" class="sales-list"></ul>
+      <h3>Close the day</h3>
+      <p class="muted">Count the cash in the drawer. The app compares it with today's cash sales.</p>
+      <form id="closeForm" class="row wrap">
+        <label class="field grow">Cash in drawer at start <input id="float" type="number" min="0" step="1" inputmode="decimal" placeholder="0"></label>
+        <label class="field grow">Cash counted now <input id="counted" type="number" min="0" step="1" inputmode="decimal" required></label>
+        <label class="field grow">Note <input id="closeNote" maxlength="300"></label>
+        <button type="submit" class="btn">Save day close</button>
+      </form>
+      <ul id="closes" class="closes"></ul>
+    </section>
+  </main>
+
+  <section id="receiptSheet" class="sheet" hidden aria-modal="true" role="dialog" aria-labelledby="rcTitle">
+    <div class="sheet-body">
+      <div class="sheet-head no-print">
+        <button type="button" class="btn ghost" id="receiptClose">New sale</button>
+        <h2 id="rcTitle">Sale complete</h2>
+        <span></span>
+      </div>
+      <div id="receipt" class="receipt"></div>
+      <div class="row no-print">
+        <button type="button" class="btn grow" id="printReceipt">Print receipt</button>
+        <a class="btn grow" id="whatsReceipt" target="_blank" rel="noopener">Send on WhatsApp</a>
+      </div>
+      <button type="button" class="btn ghost block no-print danger-text" id="voidSale" hidden>Cancel this sale (put items back in stock)</button>
+    </div>
+  </section>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script type="module" src="/nav.js"></script>
+  <script type="module" src="/sell.js"></script>
+  <script type="module" src="/install.js"></script>
+</body>
+</html>

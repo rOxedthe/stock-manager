@@ -383,6 +383,7 @@ function openForm(item = null, prefill = {}) {
   fillClassSelects(v.category ?? '', v.subclass ?? '');
   for (const c of ['NPR', 'USD', 'INR']) $('#price_' + c).value = (item ?? prefill)?.prices?.[c] ?? '';
   $('#active').checked = item ? item.active !== false : true;
+  $('#cost').value = (item ?? prefill)?.cost ?? '';
   setPhotoPreview(item?.photo_url ?? null);
   openSheet($('#formSheet'));
 }
@@ -431,6 +432,7 @@ $('#form').addEventListener('submit', async (e) => {
   if (!state.editing) { fd.append('quantity', $('#quantity').value || '0'); fd.append('client_ref', state.formRef); }
   fd.append('prices', JSON.stringify(Object.fromEntries(['NPR', 'USD', 'INR'].map((c) => [c, $('#price_' + c).value.trim() === '' ? null : $('#price_' + c).value]))));
   fd.append('active', $('#active').checked ? 'true' : 'false');
+  if (document.body.dataset.role === 'admin') fd.append('cost', $('#cost').value.trim());
   if (state.photoBlob) fd.append('photo', state.photoBlob, 'photo.jpg');
   if (!state.editing && state.productId) fd.append('product_id', String(state.productId));
 
@@ -551,7 +553,7 @@ $('#applyAdjust').addEventListener('click', async () => {
 $('#editBtn').addEventListener('click', () => openForm(state.current));
 $('#addVariantBtn').addEventListener('click', () => {
   const c = state.current;
-  openForm(null, { name: c.name, category: c.category, subclass: c.subclass, prices: c.prices, notes: c.notes, product_id: c.product_id, quantity: 1 });
+  openForm(null, { name: c.name, category: c.category, subclass: c.subclass, cost: c.cost, prices: c.prices, notes: c.notes, product_id: c.product_id, quantity: 1 });
   $('#vrows .v-size').focus();
 });
 $('#deleteProductBtn').addEventListener('click', async () => {

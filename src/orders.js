@@ -93,7 +93,7 @@ export function createOrder({ db, config }, input, { source = 'web', userId = nu
       const lineTotal = price.amount * qty;
       subtotal += lineTotal;
       prepared.push({
-        itemId, qty, name: label, sku: item.sku,
+        itemId, qty, name: label, sku: item.sku, cost: item.cost,
         variant: [item.size, item.color].filter(Boolean).join(' / '), unit: price.amount, lineTotal,
       });
     }
@@ -112,8 +112,8 @@ export function createOrder({ db, config }, input, { source = 'web', userId = nu
     db.prepare('UPDATE orders SET number = ? WHERE id = ?').run(number, orderId);
     for (const l of prepared) {
       db.prepare(
-        'INSERT INTO order_items (order_id, item_id, name, sku, variant, unit_price, quantity, line_total) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      ).run(orderId, l.itemId, l.name, l.sku, l.variant, l.unit, l.qty, l.lineTotal);
+        'INSERT INTO order_items (order_id, item_id, name, sku, variant, unit_price, quantity, line_total, unit_cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      ).run(orderId, l.itemId, l.name, l.sku, l.variant, l.unit, l.qty, l.lineTotal, l.cost ?? null);
       db.prepare('INSERT INTO stock_movements (item_id, delta, reason, order_id) VALUES (?, ?, ?, ?)')
         .run(l.itemId, -l.qty, `Order ${number}`, orderId);
     }

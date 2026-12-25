@@ -6,6 +6,7 @@ import { HttpError, str, parseId, wrap, rateLimit, tx } from './http.js';
 import { toMinor, toMajor } from './money.js';
 import { SECURITY_HEADERS } from './headers.js';
 import { backupRouter } from './backup.js';
+import { storeRouter } from './routes/store.js';
 import { readXlsx, readDelimited, toRecords, imageExt } from './sheet.js';
 import { attachUser, originCheck, requireStaff, authRouter, usersRouter } from './auth.js';
 import { createTracker, trackingRouter } from './tracking.js';
@@ -41,6 +42,7 @@ function parseItem(body, { partial }) {
     out.quantity = q;
   }
   if (has('active')) out.active = flag(body.active) ? 1 : 0;
+  if (has('cost')) out.cost = body.cost === '' || body.cost === null ? null : toMinor(body.cost);
   if (has('reorder_level') && body.reorder_level !== '') {
     const r = Number(body.reorder_level);
     if (!Number.isInteger(r) || r < 0 || r > 1_000_000) throw new HttpError(400, 'Low-stock level must be a whole number, 0 or more');
@@ -118,7 +120,7 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
         prices.get(p.item_id)[p.currency] = toMajor(p.amount);
       }
     }
-    const out = list.map((row) => ({ ...row, active: !!row.active, photo_url: row.photo ? `/uploads/${row.photo}` : null, prices: prices.get(row.id) ?? {} }));
+    const out = list.map((row) => ({ ...row, cost: row.cost == null ? null : toMajor(row.cost), active: !!row.active, photo_url: row.photo ? `/uploads/${row.photo}` : null, prices: prices.get(row.id) ?? {} }));
     return Array.isArray(rows) ? out : out[0];
   };
 
@@ -223,6 +225,15 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
   // ---- Stock items (staff only) ---------------------------------------------
   const stock = express.Router();
   stock.use(requireStaff);
+  // Cost prices are for admins only: hidden from staff, and staff cannot set them.
+  stock.use((req, res, next) => {
+    if (req.user.role === 'admin') return next();
+    if (req.body && typeof req.body === 'object') delete req.body.cost;
+    const strip = (v) => (Array.isArray(v) ? v.map(strip) : v && typeof v === 'object' ? (({ cost, ...rest }) => rest)(v) : v);
+    const json = res.json.bind(res);
+    res.json = (data) => json(strip(data));
+    next();
+  });
 
   stock.get('/items', (req, res) => {
     const q = str(req.query.q, 100);
@@ -321,7 +332,8 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
     res.json({ ...present(row), movements, variants: variants.map((v) => ({ ...v, active: !!v.active })) });
   });
 
-  stock.post('/items', upload.single('photo'), (req, res) => {
+  const noCostForStaff = (req, _res, next) => { if (req.user.role !== 'admin' && req.body) delete req.body.cost; next(); };
+  stock.post('/items', upload.single('photo'), noCostForStaff, (req, res) => {
     const photo = checkUpload(req);
     try {
       const f = parseItem(req.body, { partial: false });
@@ -337,9 +349,9 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
           productId = Number(db.prepare('INSERT INTO products (name, category, description) VALUES (?, ?, ?)').run(f.name, f.category, f.notes).lastInsertRowid);
         }
         const info = db.prepare(
-          `INSERT INTO items (name, category, subclass, sku, barcode, size, color, quantity, notes, photo, product_id, active, reorder_level, client_ref)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).run(f.name, f.category, f.subclass, f.sku, f.barcode, f.size, f.color, f.quantity, f.notes, photo, productId, f.active ?? 1, f.reorder_level ?? 0, ref);
+          `INSERT INTO items (name, category, subclass, sku, barcode, size, color, quantity, notes, photo, product_id, active, reorder_level, client_ref, cost)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(f.name, f.category, f.subclass, f.sku, f.barcode, f.size, f.color, f.quantity, f.notes, photo, productId, f.active ?? 1, f.reorder_level ?? 0, ref, f.cost ?? null);
         const id = Number(info.lastInsertRowid);
         ensureClass(f.category, f.subclass);
         if (f.quantity > 0) db.prepare('INSERT INTO stock_movements (item_id, delta, reason) VALUES (?, ?, ?)').run(id, f.quantity, 'Initial stock');
@@ -355,7 +367,7 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
     }
   });
 
-  stock.patch('/items/:id', upload.single('photo'), (req, res) => {
+  stock.patch('/items/:id', upload.single('photo'), noCostForStaff, (req, res) => {
     const newPhoto = checkUpload(req);
     try {
       const id = parseId(req.params.id);
@@ -513,7 +525,7 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
         try {
           const item = parseItem({
             name: r.name, category: r.category, subclass: r.subclass, size: r.size, color: r.color, sku: r.sku, barcode: r.barcode, notes: r.notes,
-            quantity: cleanNum(r.quantity, 'Quantity'), reorder_level: cleanNum(r.reorder_level, 'Low stock level'),
+            quantity: cleanNum(r.quantity, 'Quantity'), ...(req.user.role === 'admin' && r.cost ? { cost: cleanNum(r.cost, 'Cost') } : {}), reorder_level: cleanNum(r.reorder_level, 'Low stock level'),
           }, { partial: false });
           item.active = yesNo(r.active);
           const prices = {};
@@ -566,9 +578,9 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
           if (!pid) pid = Number(db.prepare('INSERT INTO products (name, category, description) VALUES (?, ?, ?)').run(it.name, it.category, it.notes).lastInsertRowid);
           productOf.set(k, pid);
           const id = Number(db.prepare(
-            `INSERT INTO items (name, category, subclass, sku, barcode, size, color, quantity, notes, photo, product_id, active, reorder_level)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          ).run(it.name, it.category, it.subclass, it.sku, it.barcode, it.size, it.color, it.quantity, it.notes, x.photoName ?? null, pid, it.active, it.reorder_level ?? 0).lastInsertRowid);
+            `INSERT INTO items (name, category, subclass, sku, barcode, size, color, quantity, notes, photo, product_id, active, reorder_level, cost)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ).run(it.name, it.category, it.subclass, it.sku, it.barcode, it.size, it.color, it.quantity, it.notes, x.photoName ?? null, pid, it.active, it.reorder_level ?? 0, it.cost ?? null).lastInsertRowid);
           ensureClass(it.category, it.subclass);
           if (it.quantity > 0) db.prepare('INSERT INTO stock_movements (item_id, delta, reason) VALUES (?, ?, ?)').run(id, it.quantity, 'Imported from Excel');
           writePrices(id, x.prices);
@@ -585,6 +597,7 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
   });
 
   app.use('/api', stock);
+  app.use('/api/store', storeRouter({ db, audit, getItem }));
 
   // ---- Static ---------------------------------------------------------------
   app.get('/uploads/:name', (req, res, next) => {

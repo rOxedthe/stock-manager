@@ -305,6 +305,11 @@ export function reportsRouter(ctx) {
               SUM(CASE WHEN delta < 0 THEN -delta ELSE 0 END) units_out
        FROM stock_movements WHERE ${localDay('created_at')} >= ? GROUP BY d`,
     ).all(from);
+    // In-store sales (Quick Sale) count towards sales too.
+    const store = db.prepare(
+      `SELECT ${localDay('created_at')} d, COUNT(*) n, SUM(total) npr FROM sales WHERE status = 'done' AND ${localDay('created_at')} >= ? GROUP BY d`,
+    ).all(from);
+    const stMap = new Map(store.map((r) => [r.d, r]));
     const sMap = new Map(sales.map((r) => [r.d, r]));
     const mMap = new Map(moves.map((r) => [r.d, r]));
     const byCategory = db.prepare(
@@ -322,7 +327,8 @@ export function reportsRouter(ctx) {
       days: keys.map((d) => ({
         date: d,
         orders: sMap.get(d)?.orders ?? 0,
-        sales_npr: sMap.get(d)?.npr ?? 0,
+        sales_npr: (sMap.get(d)?.npr ?? 0) + (stMap.get(d)?.npr ?? 0),
+        store_sales: stMap.get(d)?.n ?? 0,
         units_in: mMap.get(d)?.units_in ?? 0,
         units_out: mMap.get(d)?.units_out ?? 0,
       })),

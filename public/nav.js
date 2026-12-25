@@ -3,6 +3,7 @@
 const ICONS = {
   stock: '<path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 7v10l9 4 9-4V7"/><path d="M12 11v10"/>',
   orders: '<path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"/><path d="M9 7h6M9 11h6M9 15h4"/>',
+  sell: '<path d="M3 4h2l2.4 11.2a1 1 0 0 0 1 .8h8.7a1 1 0 0 0 1-.8L20 8H6.2"/><circle cx="9" cy="20" r="1.3"/><circle cx="17" cy="20" r="1.3"/>',
   reports: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   team: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.5c2.6 0 4.6 1.7 5.3 4.5"/>',
   shop: '<path d="M4 7h16l-1.5 12.5a2 2 0 0 1-2 1.5h-9a2 2 0 0 1-2-1.5z"/><path d="M8.5 7a3.5 3.5 0 0 1 7 0"/>',
@@ -12,6 +13,7 @@ const svg = (name) => `<svg viewBox="0 0 24 24" width="22" height="22" fill="non
 
 const LINKS = [
   ['stock', '/', 'Stock'],
+  ['sell', '/sell.html', 'Sell'],
   ['orders', '/orders.html', 'Orders'],
   ['reports', '/reports.html', 'Dashboard'],
   ['team', '/team.html', 'Team'],
@@ -57,6 +59,7 @@ if (header) {
 
 fetch('/api/auth/me').then((r) => r.json()).then(({ user }) => {
   if (!user) return;
+  document.body.dataset.role = user.role; // shows admin-only parts
   const me = document.getElementById('navMe');
   const name = user.name || user.username || user.email;
   me.innerHTML = '';
