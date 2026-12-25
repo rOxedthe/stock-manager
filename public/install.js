@@ -24,7 +24,7 @@ if (box && !standalone) {
     box.hidden = false;
     box.innerHTML = '';
     const b = document.createElement('button');
-    b.type = 'button'; b.className = 'btn primary block'; b.textContent = '⬇ Install Ronin Stock app';
+    b.type = 'button'; b.className = 'btn primary block'; b.textContent = 'Install Ronin Stock app';
     b.addEventListener('click', async () => { deferred.prompt(); await deferred.userChoice; deferred = null; box.hidden = true; });
     const p = document.createElement('p'); p.className = 'muted center'; p.textContent = 'Free, no Play Store. Updates itself.';
     box.append(b, p);

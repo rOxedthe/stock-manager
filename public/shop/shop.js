@@ -11,7 +11,7 @@ function productCard(p) {
   const id = `v${p.id}`;
   const inStock = p.variants.filter((v) => v.in_stock);
   const cheapest = Math.min(...p.variants.map((v) => v.price));
-  const pic = el('div', { className: 'pic', role: 'img' }, p.photo_url ? '' : '👕');
+  const pic = el('div', { className: 'pic', role: 'img' }, p.photo_url ? '' : el('span', { className: 'pic-letter', textContent: (p.name || '?').trim().charAt(0).toUpperCase() }));
   pic.setAttribute('aria-label', p.photo_url ? `Photo of ${p.name}` : 'No photo available');
   if (p.photo_url) pic.style.backgroundImage = `url("${p.photo_url}")`;
 

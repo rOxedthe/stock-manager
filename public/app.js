@@ -1,4 +1,4 @@
-import { shrinkImage } from '/common.js';
+import { shrinkImage, autocomplete, icon } from '/common.js';
 // Stock Manager front end (no build step).
 const $ = (s) => document.querySelector(s);
 
@@ -223,7 +223,7 @@ function renderList() {
   const list = $('#list');
   list.replaceChildren();
   for (const item of state.items) {
-    const thumb = el('div', { className: 'thumb' }, item.photo_url ? '' : '👕');
+    const thumb = el('div', { className: 'thumb' }, item.photo_url ? '' : el('span', { className: 'thumb-letter', textContent: (item.name || '?').trim().charAt(0).toUpperCase() }));
     if (item.photo_url) thumb.style.backgroundImage = `url("${item.photo_url}")`;
     const card = el('button', { className: 'card', type: 'button' },
       thumb,
@@ -231,7 +231,8 @@ function renderList() {
         el('div', { className: 'muted', textContent: meta(item) })),
       el('span', { className: `badge ${qtyClass(item.quantity)}`, textContent: String(item.quantity) }));
     card.addEventListener('click', () => openDetail(item.id));
-    const del = el('button', { type: 'button', className: 'card-del', textContent: '🗑', title: 'Delete', ariaLabel: `Delete ${item.name} ${[item.size, item.color].filter(Boolean).join(' ')}` });
+    const del = el('button', { type: 'button', className: 'card-del', title: 'Delete', ariaLabel: `Delete ${item.name} ${[item.size, item.color].filter(Boolean).join(' ')}` });
+    del.append(icon('trash'));
     del.addEventListener('click', () => deleteItem(item));
     list.append(el('li', { className: 'card-row' }, card, del));
   }
@@ -272,43 +273,31 @@ async function loadCategories() {
   } catch { /* non-critical */ }
 }
 
+// Type-ahead lists: classes, the chosen class's subclasses, and names/sizes/colours already used.
 const NEW = '\u0000new';
-/** Fill the Class / Subclass selects in the item form, keeping (or adding) the current values. */
+const COMMON_SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', 'Free size'];
+const used = (k) => state.items.map((i) => i[k]);
+const subclassesOf = (cls) => state.classes.find((x) => x.name.toLowerCase() === String(cls).trim().toLowerCase())?.children.map((x) => x.name) ?? [];
+autocomplete($('#category'), () => state.classes.map((x) => x.name));
+autocomplete($('#subclass'), () => ($('#category').value.trim() ? subclassesOf($('#category').value) : used('subclass')));
+autocomplete($('#name'), () => used('name'));
+const vrowAutocomplete = (row) => {
+  autocomplete(row.querySelector('.v-size'), () => [...COMMON_SIZES, ...used('size')]);
+  autocomplete(row.querySelector('.v-color'), () => used('color'));
+};
 function fillClassSelects(cls = '', sub = '') {
-  const opts = (names, current, label) => {
-    const list = [...names];
-    if (current && !list.some((n) => n.toLowerCase() === current.toLowerCase())) list.push(current);
-    return [el('option', { value: '', textContent: '— None —' }), ...list.map((n) => el('option', { value: n, textContent: n })),
-      el('option', { value: NEW, textContent: `+ New ${label}…` })];
-  };
-  const c = $('#category'), s = $('#subclass');
-  c.replaceChildren(...opts(state.classes.map((x) => x.name), cls, 'class'));
-  c.value = [...c.options].find((o) => o.value.toLowerCase() === cls.toLowerCase())?.value ?? '';
-  const parent = state.classes.find((x) => x.name.toLowerCase() === c.value.toLowerCase());
-  s.replaceChildren(...opts(parent?.children.map((x) => x.name) ?? [], sub, 'subclass'));
-  s.value = [...s.options].find((o) => o.value.toLowerCase() === sub.toLowerCase())?.value ?? '';
-  s.disabled = !c.value;
+  $('#category').value = cls;
+  $('#subclass').value = sub;
 }
+$('#category').addEventListener('change', () => {
+  // A different class: clear a subclass that does not belong to it.
+  const s = $('#subclass').value.trim().toLowerCase();
+  if (s && !subclassesOf($('#category').value).some((x) => x.toLowerCase() === s)) $('#subclass').value = '';
+});
 async function addClass(name, parentId = null) {
   state.classes = await api('/api/classes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, parent_id: parentId }) });
   loadCategories();
 }
-$('#category').addEventListener('change', async () => {
-  if ($('#category').value === NEW) {
-    const name = prompt('Name of the new class (e.g. Clothing):')?.trim();
-    if (name) { try { await addClass(name); } catch (e) { toast(e.message); } }
-    return fillClassSelects(name || '', '');
-  }
-  fillClassSelects($('#category').value, '');
-});
-$('#subclass').addEventListener('change', async () => {
-  if ($('#subclass').value !== NEW) return;
-  const cls = $('#category').value;
-  const name = prompt(`Name of the new subclass under ${cls} (e.g. Hoodies):`)?.trim();
-  const parent = state.classes.find((x) => x.name === cls);
-  if (name && parent) { try { await addClass(name, parent.id); } catch (e) { toast(e.message); } }
-  fillClassSelects(cls, name || '');
-});
 
 function renderClassTree() {
   const call = async (url, method, body) => {
@@ -360,10 +349,11 @@ function addVrow(size = '', color = '', qty = 1) {
   const s = el('input', { placeholder: 'M', maxLength: 40, value: size, ariaLabel: 'Size', className: 'v-size' });
   const c = el('input', { placeholder: 'Black', maxLength: 40, value: color, ariaLabel: 'Colour', className: 'v-color' });
   const q = el('input', { type: 'number', min: 0, step: 1, inputMode: 'numeric', value: qty, ariaLabel: 'Quantity', className: 'v-qty' });
-  const x = el('button', { type: 'button', className: 'btn ghost v-del', textContent: '✕', ariaLabel: 'Remove this line' });
+  const x = el('button', { type: 'button', className: 'btn ghost v-del', ariaLabel: 'Remove this line' }, icon('x'));
   const row = el('div', { className: 'vrow' }, s, c, q, x);
   x.addEventListener('click', () => { if ($('#vrows').children.length > 1) row.remove(); else { s.value = ''; c.value = ''; q.value = 1; } });
   $('#vrows').append(row);
+  vrowAutocomplete(row);
   return s;
 }
 $('#addVrow').addEventListener('click', () => {
@@ -437,7 +427,7 @@ $('#form').addEventListener('submit', async (e) => {
   if (!name) { showError($('#formError'), 'Please enter a name.'); $('#name').focus(); return; }
 
   const fd = new FormData();
-  for (const k of ['name', 'category', 'subclass', 'size', 'color', 'sku', 'barcode', 'notes']) fd.append(k, ($('#' + k).value === NEW ? '' : $('#' + k).value).trim());
+  for (const k of ['name', 'category', 'subclass', 'size', 'color', 'sku', 'barcode', 'notes']) fd.append(k, $('#' + k).value.trim());
   if (!state.editing) { fd.append('quantity', $('#quantity').value || '0'); fd.append('client_ref', state.formRef); }
   fd.append('prices', JSON.stringify(Object.fromEntries(['NPR', 'USD', 'INR'].map((c) => [c, $('#price_' + c).value.trim() === '' ? null : $('#price_' + c).value]))));
   fd.append('active', $('#active').checked ? 'true' : 'false');
@@ -482,6 +472,7 @@ $('#form').addEventListener('submit', async (e) => {
       closeSheet($('#formSheet'));
       toast(filled.length > 1 ? `${filled.length} sizes / colours added` : 'Item added');
       await refresh();
+      loadCategories();
       if (!$('#detailSheet').hidden && first) openDetail(first.id);
     }
   } catch (err) {
