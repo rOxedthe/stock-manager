@@ -36,7 +36,10 @@
     </div>
     <div class="list-head">
       <p id="summary" class="muted"></p>
-      <button type="button" class="btn" id="importBtn">⬆ Import from Excel</button>
+      <span class="row flush">
+        <button type="button" class="btn" id="classesBtn">☰ Classes</button>
+        <button type="button" class="btn" id="importBtn">⬆ Import from Excel</button>
+      </span>
     </div>
     <ul id="list" class="list"></ul>
     <div id="empty" class="empty" hidden>
@@ -81,10 +84,10 @@
       <label class="field">Name *
         <input id="name" name="name" required maxlength="200" placeholder="e.g. Classic hoodie" autocomplete="off">
       </label>
-      <label class="field">Category / type
-        <input id="category" name="category" list="categoryList" maxlength="80" placeholder="Hoodie, T-shirt…" autocomplete="off">
-        <datalist id="categoryList"></datalist>
-      </label>
+      <div class="row">
+        <label class="field grow">Class <select id="category"></select></label>
+        <label class="field grow">Subclass <select id="subclass"></select></label>
+      </div>
       <!-- New item: one line per size/colour, each with its own stock -->
       <fieldset class="field-group vbuilder" id="variantBuilder">
         <legend>Sizes &amp; colours</legend>
@@ -159,6 +162,24 @@
     </div>
   </section>
 
+  <!-- Classes and subclasses -->
+  <section id="classesSheet" class="sheet" hidden aria-modal="true" role="dialog" aria-labelledby="classesTitle">
+    <div class="sheet-body">
+      <div class="sheet-head">
+        <button type="button" class="btn ghost" data-close>Close</button>
+        <h2 id="classesTitle">Classes</h2>
+        <span></span>
+      </div>
+      <p class="muted">A class holds subclasses, e.g. <strong>Clothing</strong> › Hoodies, T-shirts. Renaming updates every item.</p>
+      <form id="newClassForm" class="row">
+        <input id="newClassName" maxlength="80" placeholder="New class, e.g. Clothing" aria-label="New class name" autocomplete="off">
+        <button type="submit" class="btn primary">+ Add class</button>
+      </form>
+      <p id="classesError" class="error" role="alert" hidden></p>
+      <ul id="classTree" class="class-tree"></ul>
+    </div>
+  </section>
+
   <!-- Import from Excel / CSV / pasted table -->
   <section id="importSheet" class="sheet" hidden aria-modal="true" role="dialog" aria-labelledby="importTitle">
     <div class="sheet-body">
@@ -172,7 +193,7 @@
         <li>
           <h3>Get the columns right</h3>
           <p class="muted">The first row is the headings. Only <strong>Name</strong> is required. One row per size / colour. Rows with the same Name become one product.</p>
-          <p class="cols">Name · Category · Size · Colour · Quantity · Price NPR · Price USD · Price INR · SKU · Barcode · Low stock level · In shop · Notes · Photo</p>
+          <p class="cols">Name · Class · Subclass · Size · Colour · Quantity · Price NPR · Price USD · Price INR · SKU · Barcode · Low stock level · In shop · Notes · Photo</p>
           <div class="row">
             <a class="btn" href="/stock-import-template.csv" download>⬇ Download template</a>
             <button type="button" class="btn" id="copyPrompt">📋 Copy Claude prompt</button>

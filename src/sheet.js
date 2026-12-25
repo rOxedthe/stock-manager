@@ -166,7 +166,8 @@ export function imageExt(b) {
 // Column headings people actually use, mapped to our fields.
 const ALIASES = {
   name: ['name', 'product', 'productname', 'item', 'itemname', 'title'],
-  category: ['category', 'type', 'categorytype', 'producttype'],
+  category: ['class', 'category', 'type', 'categorytype', 'producttype', 'mainclass', 'department'],
+  subclass: ['subclass', 'subcategory', 'subtype', 'subgroup', 'group'],
   size: ['size', 'sizes'],
   color: ['colour', 'color', 'colours', 'colors'],
   quantity: ['quantity', 'qty', 'stock', 'count', 'units', 'instock', 'quantityinstock'],

@@ -335,3 +335,15 @@ body:not(.has-shell):not(.plain) main { max-width: 1100px; padding: 20px; }
 .import-table tr.st-error td { background: #fdecec; }
 .import-table tr.st-exists td { color: var(--muted); }
 .import-table td.msg { white-space: normal; min-width: 160px; }
+
+.card-row { display: flex; gap: 6px; align-items: stretch; }
+.card-row .card { flex: 1; min-width: 0; }
+.card-del { flex: 0 0 44px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); cursor: pointer; font-size: 17px; opacity: .65; }
+.card-del:hover, .card-del:focus-visible { opacity: 1; border-color: #d33; background: #fdecec; }
+.class-tree { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 10px; }
+.class-tree > li { background: var(--card); border: 1px solid var(--line-2); border-radius: var(--radius-sm); padding: 6px 10px; }
+.class-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px 0; }
+.class-row.sub { padding-left: 18px; border-top: 1px solid var(--line); }
+.class-btns { display: flex; gap: 2px; flex-wrap: wrap; }
+.class-btns .btn { min-height: 34px; padding: 4px 10px; font-size: 14px; }
+.danger-text { color: #c62828; }

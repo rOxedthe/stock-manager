@@ -1,14 +1,14 @@
 // Import a stock list from Excel / CSV / a pasted table, with or without photos.
 import { $, el, api, toast, showError, shrinkImage } from '/common.js';
 
-const PROMPT = `Turn my stock list into a table for my stock app. Use exactly these 14 columns, in this order, with this header row:
+const PROMPT = `Turn my stock list into a table for my stock app. Use exactly these 15 columns, in this order, with this header row:
 
-Name,Category,Size,Colour,Quantity,Price NPR,Price USD,Price INR,SKU,Barcode,Low stock level,In shop,Notes,Photo
+Name,Class,Subclass,Size,Colour,Quantity,Price NPR,Price USD,Price INR,SKU,Barcode,Low stock level,In shop,Notes,Photo
 
 Rules:
 - One row per size + colour combination. Example: a hoodie in M and L, each in Black and White = 4 rows.
 - Every size/colour of the same product must have exactly the same Name (same spelling and capitals). Put size and colour in their own columns, never in the Name.
-- Name is required. Category is the product type (Hoodie, T-shirt, Cap...).
+- Name is required. Class is the main group (Clothing, Accessories, Toys...). Subclass is the type inside it (Hoodies, T-shirts, Caps...).
 - Size: short form (XS, S, M, L, XL, XXL, or Free size). Colour: a simple colour name (Black, White, Navy...).
 - Quantity: whole number. 0 if out of stock. Leave blank if not given.
 - Prices: plain numbers only. No "Rs", no currency signs, no commas (write 3500, not Rs 3,500). Leave blank if not sold in that currency.

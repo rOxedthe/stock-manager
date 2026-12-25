@@ -338,8 +338,8 @@ export function reportsRouter(ctx) {
        FROM items i ORDER BY i.name, i.size, i.color`,
     ).all();
     req.app.locals.ctx?.tracker?.audit(req, 'export.items', 'report', '', { rows: rows.length });
-    sendCsv(res, 'stock', ['Name', 'Category', 'Size', 'Colour', 'SKU', 'Barcode', 'Quantity', 'Low-stock level', 'Price NPR', 'In shop', 'Updated'],
-      rows.map((i) => [i.name, i.category, i.size, i.color, i.sku, i.barcode ?? '', i.quantity, i.reorder_level || '', i.npr != null ? toMajor(i.npr) : '', i.active ? 'yes' : 'no', i.updated_at]));
+    sendCsv(res, 'stock', ['Name', 'Class', 'Subclass', 'Size', 'Colour', 'SKU', 'Barcode', 'Quantity', 'Low-stock level', 'Price NPR', 'In shop', 'Updated'],
+      rows.map((i) => [i.name, i.category, i.subclass, i.size, i.color, i.sku, i.barcode ?? '', i.quantity, i.reorder_level || '', i.npr != null ? toMajor(i.npr) : '', i.active ? 'yes' : 'no', i.updated_at]));
   });
 
   r.get('/export/orders.csv', (req, res) => {

@@ -231,7 +231,19 @@ const V5 = `
   UPDATE users SET username = 'admin' WHERE id = (SELECT MIN(id) FROM users WHERE role = 'admin');
 `;
 
-export const SCHEMA_VERSION = 5;
+// v6: classes and subclasses (e.g. Clothing > Hoodies). items.category is the class, items.subclass the subclass.
+const V6 = `
+  ALTER TABLE items ADD COLUMN subclass TEXT NOT NULL DEFAULT '';
+  CREATE TABLE categories (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    name      TEXT NOT NULL COLLATE NOCASE,
+    parent_id INTEGER REFERENCES categories(id) ON DELETE CASCADE
+  );
+  CREATE UNIQUE INDEX idx_categories_name ON categories(coalesce(parent_id, 0), name);
+  INSERT INTO categories (name) SELECT DISTINCT category FROM items WHERE category <> '';
+`;
+
+export const SCHEMA_VERSION = 6;
 
 /** Bring the database up to date. `version` reads/writes the schema version ({ get, set }). */
 export function migrateSchema(db, version) {
@@ -249,4 +261,5 @@ export function migrateSchema(db, version) {
   step(3, () => db.exec(V3));
   step(4, () => db.exec(V4));
   step(5, () => db.exec(V5));
+  step(6, () => db.exec(V6));
 }

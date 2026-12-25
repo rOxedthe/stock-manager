@@ -185,7 +185,7 @@ $('#manualCodeGo').addEventListener('click', () => {
 const state = { items: [], current: null, editing: null, photoBlob: null };
 
 const qtyClass = (q) => (q === 0 ? 'out' : q <= 3 ? 'low' : '');
-const meta = (i) => [i.category, i.size, i.color].filter(Boolean).join(' · ') || 'No details';
+const meta = (i) => [[i.category, i.subclass].filter(Boolean).join(' › '), i.size, i.color].filter(Boolean).join(' · ') || 'No details';
 
 function el(tag, props = {}, ...kids) {
   const n = Object.assign(document.createElement(tag), props);
@@ -231,7 +231,9 @@ function renderList() {
         el('div', { className: 'muted', textContent: meta(item) })),
       el('span', { className: `badge ${qtyClass(item.quantity)}`, textContent: String(item.quantity) }));
     card.addEventListener('click', () => openDetail(item.id));
-    list.append(el('li', {}, card));
+    const del = el('button', { type: 'button', className: 'card-del', textContent: '🗑', title: 'Delete', ariaLabel: `Delete ${item.name} ${[item.size, item.color].filter(Boolean).join(' ')}` });
+    del.addEventListener('click', () => deleteItem(item));
+    list.append(el('li', { className: 'card-row' }, card, del));
   }
   const total = state.items.reduce((n, i) => n + i.quantity, 0);
   renderKpis();
@@ -243,23 +245,106 @@ function renderList() {
 async function loadItems() {
   const p = new URLSearchParams();
   if ($('#search').value.trim()) p.set('q', $('#search').value.trim());
-  if ($('#categoryFilter').value) p.set('category', $('#categoryFilter').value);
+  if ($('#categoryFilter').value) {
+    const [cls, sub] = $('#categoryFilter').value.split('\n');
+    p.set('category', cls);
+    if (sub) p.set('subclass', sub);
+  }
   try {
     state.items = await api(`/api/items?${p}`);
     renderList();
   } catch (e) { toast(e.message); }
 }
 
+// ---------- classes / subclasses ----------
+state.classes = [];
 async function loadCategories() {
   try {
-    const cats = await api('/api/categories');
+    state.classes = await api('/api/classes');
     const sel = $('#categoryFilter'), keep = sel.value;
-    sel.replaceChildren(el('option', { value: '', textContent: 'All' }),
-      ...cats.map((c) => el('option', { value: c, textContent: c })));
-    sel.value = cats.includes(keep) ? keep : '';
-    $('#categoryList').replaceChildren(...cats.map((c) => el('option', { value: c })));
+    sel.replaceChildren(el('option', { value: '', textContent: 'All classes' }),
+      ...state.classes.flatMap((c) => [
+        el('option', { value: c.name, textContent: c.name }),
+        ...c.children.map((s) => el('option', { value: `${c.name}\n${s.name}`, textContent: `   › ${s.name}` })),
+      ]));
+    sel.value = [...sel.options].some((o) => o.value === keep) ? keep : '';
+    renderClassTree();
   } catch { /* non-critical */ }
 }
+
+const NEW = '\u0000new';
+/** Fill the Class / Subclass selects in the item form, keeping (or adding) the current values. */
+function fillClassSelects(cls = '', sub = '') {
+  const opts = (names, current, label) => {
+    const list = [...names];
+    if (current && !list.some((n) => n.toLowerCase() === current.toLowerCase())) list.push(current);
+    return [el('option', { value: '', textContent: '— None —' }), ...list.map((n) => el('option', { value: n, textContent: n })),
+      el('option', { value: NEW, textContent: `+ New ${label}…` })];
+  };
+  const c = $('#category'), s = $('#subclass');
+  c.replaceChildren(...opts(state.classes.map((x) => x.name), cls, 'class'));
+  c.value = [...c.options].find((o) => o.value.toLowerCase() === cls.toLowerCase())?.value ?? '';
+  const parent = state.classes.find((x) => x.name.toLowerCase() === c.value.toLowerCase());
+  s.replaceChildren(...opts(parent?.children.map((x) => x.name) ?? [], sub, 'subclass'));
+  s.value = [...s.options].find((o) => o.value.toLowerCase() === sub.toLowerCase())?.value ?? '';
+  s.disabled = !c.value;
+}
+async function addClass(name, parentId = null) {
+  state.classes = await api('/api/classes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, parent_id: parentId }) });
+  loadCategories();
+}
+$('#category').addEventListener('change', async () => {
+  if ($('#category').value === NEW) {
+    const name = prompt('Name of the new class (e.g. Clothing):')?.trim();
+    if (name) { try { await addClass(name); } catch (e) { toast(e.message); } }
+    return fillClassSelects(name || '', '');
+  }
+  fillClassSelects($('#category').value, '');
+});
+$('#subclass').addEventListener('change', async () => {
+  if ($('#subclass').value !== NEW) return;
+  const cls = $('#category').value;
+  const name = prompt(`Name of the new subclass under ${cls} (e.g. Hoodies):`)?.trim();
+  const parent = state.classes.find((x) => x.name === cls);
+  if (name && parent) { try { await addClass(name, parent.id); } catch (e) { toast(e.message); } }
+  fillClassSelects(cls, name || '');
+});
+
+function renderClassTree() {
+  const call = async (url, method, body) => {
+    showError($('#classesError'), '');
+    try {
+      state.classes = await api(url, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+      refresh();
+    } catch (e) { showError($('#classesError'), e.message); }
+  };
+  const row = (node, parent) => {
+    const rename = el('button', { type: 'button', className: 'btn ghost', textContent: 'Rename' });
+    rename.addEventListener('click', () => { const n = prompt('New name:', node.name)?.trim(); if (n && n !== node.name) call(`/api/classes/${node.id}`, 'PATCH', { name: n }); });
+    const del = el('button', { type: 'button', className: 'btn ghost danger-text', textContent: 'Delete' });
+    del.addEventListener('click', () => { if (confirm(`Delete "${node.name}"${parent ? '' : ' and its subclasses'}?`)) call(`/api/classes/${node.id}`, 'DELETE'); });
+    const btns = [rename, del];
+    if (!parent) {
+      const add = el('button', { type: 'button', className: 'btn ghost', textContent: '+ Subclass' });
+      add.addEventListener('click', () => { const n = prompt(`New subclass under ${node.name}:`)?.trim(); if (n) call('/api/classes', 'POST', { name: n, parent_id: node.id }); });
+      btns.unshift(add);
+    }
+    return el('div', { className: 'class-row' + (parent ? ' sub' : '') },
+      el('span', { className: 'class-name' }, parent ? '› ' : '', el('strong', { textContent: node.name }),
+        el('span', { className: 'muted', textContent: ` ${node.items} item${node.items === 1 ? '' : 's'}` })),
+      el('span', { className: 'class-btns' }, ...btns));
+  };
+  $('#classTree').replaceChildren(...(state.classes.length ? state.classes.map((c) => el('li', {}, row(c), ...c.children.map((s) => row(s, c))))
+    : [el('li', { className: 'muted', textContent: 'No classes yet. Add one above.' })]));
+}
+$('#classesBtn').addEventListener('click', () => { renderClassTree(); openSheet($('#classesSheet')); });
+$('#newClassForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const n = $('#newClassName').value.trim();
+  if (!n) return;
+  showError($('#classesError'), '');
+  try { await addClass(n); $('#newClassName').value = ''; } catch (err) { showError($('#classesError'), err.message); }
+});
 
 const refresh = () => Promise.all([loadItems(), loadCategories()]);
 $('#search').addEventListener('input', debounce(loadItems, 250));
@@ -303,8 +388,9 @@ function openForm(item = null, prefill = {}) {
   $('#singleVariant').hidden = !item;
   $('#vrows').replaceChildren();
   if (!item) addVrow(prefill.size ?? '', prefill.color ?? '', prefill.quantity ?? 1);
-  const v = { name: '', category: '', size: '', color: '', sku: '', barcode: '', notes: '', quantity: 1, ...(item ?? {}), ...prefill };
-  for (const k of ['name', 'category', 'size', 'color', 'sku', 'barcode', 'notes', 'quantity']) $('#' + k).value = v[k] ?? '';
+  const v = { name: '', category: '', subclass: '', size: '', color: '', sku: '', barcode: '', notes: '', quantity: 1, ...(item ?? {}), ...prefill };
+  for (const k of ['name', 'size', 'color', 'sku', 'barcode', 'notes', 'quantity']) $('#' + k).value = v[k] ?? '';
+  fillClassSelects(v.category ?? '', v.subclass ?? '');
   for (const c of ['NPR', 'USD', 'INR']) $('#price_' + c).value = (item ?? prefill)?.prices?.[c] ?? '';
   $('#active').checked = item ? item.active !== false : true;
   setPhotoPreview(item?.photo_url ?? null);
@@ -351,7 +437,7 @@ $('#form').addEventListener('submit', async (e) => {
   if (!name) { showError($('#formError'), 'Please enter a name.'); $('#name').focus(); return; }
 
   const fd = new FormData();
-  for (const k of ['name', 'category', 'size', 'color', 'sku', 'barcode', 'notes']) fd.append(k, $('#' + k).value.trim());
+  for (const k of ['name', 'category', 'subclass', 'size', 'color', 'sku', 'barcode', 'notes']) fd.append(k, ($('#' + k).value === NEW ? '' : $('#' + k).value).trim());
   if (!state.editing) { fd.append('quantity', $('#quantity').value || '0'); fd.append('client_ref', state.formRef); }
   fd.append('prices', JSON.stringify(Object.fromEntries(['NPR', 'USD', 'INR'].map((c) => [c, $('#price_' + c).value.trim() === '' ? null : $('#price_' + c).value]))));
   fd.append('active', $('#active').checked ? 'true' : 'false');
@@ -474,7 +560,7 @@ $('#applyAdjust').addEventListener('click', async () => {
 $('#editBtn').addEventListener('click', () => openForm(state.current));
 $('#addVariantBtn').addEventListener('click', () => {
   const c = state.current;
-  openForm(null, { name: c.name, category: c.category, prices: c.prices, notes: c.notes, product_id: c.product_id, quantity: 1 });
+  openForm(null, { name: c.name, category: c.category, subclass: c.subclass, prices: c.prices, notes: c.notes, product_id: c.product_id, quantity: 1 });
   $('#vrows .v-size').focus();
 });
 $('#deleteProductBtn').addEventListener('click', async () => {
@@ -488,17 +574,17 @@ $('#deleteProductBtn').addEventListener('click', async () => {
     refresh();
   } catch (e) { showError($('#detailError'), e.message); }
 });
-$('#deleteBtn').addEventListener('click', async () => {
-  const c = state.current;
+async function deleteItem(c) {
   const label = [c.size, c.color].filter(Boolean).join(' / ');
   if (!confirm(`Delete "${c.name}${label ? ` (${label})` : ''}"? This cannot be undone.`)) return;
   try {
-    await api(`/api/items/${state.current.id}`, { method: 'DELETE' });
-    closeSheet($('#detailSheet'));
-    toast('Item deleted');
+    await api(`/api/items/${c.id}`, { method: 'DELETE' });
+    if (!$('#detailSheet').hidden) closeSheet($('#detailSheet'));
+    toast('Deleted');
     refresh();
-  } catch (e) { showError($('#detailError'), e.message); }
-});
+  } catch (e) { toast(e.message); }
+}
+$('#deleteBtn').addEventListener('click', () => deleteItem(state.current));
 
 // ---------- top-level scan: find an item by barcode, or start a new one ----------
 $('#scanBtn').addEventListener('click', () =>
