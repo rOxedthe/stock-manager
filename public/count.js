@@ -24,8 +24,8 @@ function save(item, value) {
   progress();
   clearTimeout(saving.get(item.id));
   saving.set(item.id, setTimeout(async () => {
-    try { await api(`/api/store/counts/${count.id}/lines/${item.id}`, { method: 'PUT', body: { counted: value === '' ? null : Number(value) } }); }
-    catch (e) { toast(`Not saved: ${e.message}`); }
+    try { await api(`/api/store/counts/${count.id}/lines/${item.id}`, { method: 'PUT', body: { counted: value === '' ? null : Number(value) } }); saving.delete(item.id); }
+    catch (e) { toast(`Not saved: ${e.message}. Check the connection and type it again.`); }
   }, 400));
 }
 
@@ -112,5 +112,11 @@ $('#applyCount').addEventListener('click', async () => {
     toast(`Done: ${r.changed} item${r.changed === 1 ? '' : 's'} updated`);
     load();
   } catch (e) { showError($('#reviewError'), e.message); }
+});
+// Live: another phone counting or selling at the same time. Never redraw while someone is typing a number.
+window.addEventListener('live-change', async () => {
+  if (document.activeElement?.classList.contains('count-input') || saving.size && [...saving.values()].some(Boolean)) return;
+  if (!$('#reviewSheet').hidden) return;
+  await load();
 });
 load();

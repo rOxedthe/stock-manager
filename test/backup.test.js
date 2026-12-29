@@ -68,3 +68,16 @@ test('search finds text anywhere and repeated stock changes apply once', async (
     assert.deepEqual([r.status, r.data.quantity], [200, 5]);
   } finally { await t.stop(); }
 });
+
+test('backup covers every table (a new table must be added to the backup list)', async () => {
+  const { openDb } = await import('../src/db.js');
+  const { TABLES } = await import('../src/backup.js');
+  const os = await import('node:os'); const fs = await import('node:fs'); const path = await import('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bk-'));
+  const db = openDb(dir);
+  const all = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all().map((r) => r.name);
+  db.close?.();
+  const skip = ['sessions', 'schema_version', 'photo_chunks', 'rate_limits'];
+  const missing = all.filter((t) => !TABLES.includes(t) && !skip.includes(t));
+  assert.deepEqual(missing, [], `not in backup: ${missing.join(', ')}`);
+});

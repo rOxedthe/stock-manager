@@ -164,4 +164,5 @@ function render() {
   body.replaceChildren(...parts);
 }
 
+window.addEventListener('live-change', () => loadList());
 loadList();

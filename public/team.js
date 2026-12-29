@@ -76,4 +76,5 @@ $('#pwForm').addEventListener('submit', async (e) => {
   } catch (err) { showError($('#pwError'), err.message); }
 });
 
+window.addEventListener('live-change', () => load().catch(() => {}));
 load().catch((e) => toast(e.message));

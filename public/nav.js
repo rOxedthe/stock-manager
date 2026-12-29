@@ -75,3 +75,23 @@ fetch('/api/auth/me').then((r) => r.json()).then(({ user }) => {
 
 // The shop's backup PC saves a copy once a day (switched on in Team > Backup).
 if (localStorage.getItem('backup-pc') === '1') import('/backup.js');
+
+// ---- Live: every page refreshes when anyone saves something, and when the phone wakes up ----
+// Pages listen for the "live-change" event; "live-status" says whether the connection is up.
+{
+  let t;
+  const fire = () => { clearTimeout(t); t = setTimeout(() => window.dispatchEvent(new Event('live-change')), 400); };
+  const status = (on) => window.dispatchEvent(new CustomEvent('live-status', { detail: on }));
+  try {
+    const es = new EventSource('/api/events'); // reconnects by itself if the line drops
+    es.onopen = () => status(true);
+    es.onerror = () => status(false);
+    es.addEventListener('change', fire);
+  } catch { /* very old browser: wake-up refresh below still works */ }
+  let hiddenAt = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) hiddenAt = Date.now();
+    else if (Date.now() - hiddenAt > 3000) fire(); // changes made while the screen was off
+  });
+  window.addEventListener('online', fire);
+}
