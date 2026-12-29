@@ -557,6 +557,68 @@ async function adjust(delta, reason = '') {
   } catch (e) { showError($('#detailError'), e.message); }
 }
 
+// ---------- low-stock banner (once a day, can be closed) ----------
+async function lowBanner() {
+  const today = new Date().toISOString().slice(0, 10);
+  if (localStorage.getItem('low-banner-closed') === today) return;
+  let list;
+  try { list = await api('/api/store/reorder'); } catch { return; }
+  const b = $('#lowBanner');
+  b.hidden = !list.length;
+  if (!list.length) return;
+  const out = list.filter((x) => x.quantity <= 0).length;
+  const close = el('button', { type: 'button', className: 'btn ghost', textContent: 'Hide for today' });
+  close.addEventListener('click', () => { localStorage.setItem('low-banner-closed', today); b.hidden = true; });
+  b.replaceChildren(el('span', {}, el('strong', { textContent: `${list.length} item${list.length === 1 ? '' : 's'} to reorder` }),
+    ` (${out} out of stock, ${list.length - out} running low). `, el('a', { href: '/reports.html#reorder', textContent: 'See the reorder list' })), close);
+}
+lowBanner();
+window.addEventListener('live-change', lowBanner);
+
+// ---------- bulk edit ----------
+const bulkPicked = new Set();
+const bulkLabel = { price_percent: 'Percent (use -10 to lower)', price_set: 'New price NPR', reorder_level: 'Warn when stock is at or below', cost_set: 'Cost price NPR' };
+function bulkMode() {
+  const a = $('#bulkAction').value;
+  $('#bulkMoveRow').hidden = a !== 'move';
+  $('#bulkValueRow').hidden = a === 'move' || a.startsWith('online');
+  if (bulkLabel[a]) $('#bulkValueLabel').firstChild.textContent = bulkLabel[a] + ' ';
+}
+function renderBulk() {
+  $('#bulkList').replaceChildren(...state.items.map((i) => {
+    const box = el('input', { type: 'checkbox', checked: bulkPicked.has(i.id) });
+    box.addEventListener('change', () => { box.checked ? bulkPicked.add(i.id) : bulkPicked.delete(i.id); bulkCount(); });
+    return el('li', { className: 'lb-row' }, box, el('span', { className: 'lb-name' }, el('strong', { textContent: i.name }),
+      el('small', { className: 'muted', textContent: [meta(i), i.prices?.NPR != null ? `Rs ${i.prices.NPR}` : 'no price'].filter(Boolean).join(' · ') })), el('span'));
+  }));
+  bulkCount();
+}
+const bulkCount = () => { $('#bulkCount').textContent = `${bulkPicked.size} of ${state.items.length} items ticked`; };
+$('#bulkBtn').addEventListener('click', () => {
+  bulkPicked.clear(); for (const i of state.items) bulkPicked.add(i.id);
+  showError($('#bulkError'), ''); bulkMode(); renderBulk(); openSheet($('#bulkSheet'));
+});
+$('#bulkAction').addEventListener('change', bulkMode);
+$('#bulkAll').addEventListener('click', () => { for (const i of state.items) bulkPicked.add(i.id); renderBulk(); });
+$('#bulkNone').addEventListener('click', () => { bulkPicked.clear(); renderBulk(); });
+autocomplete($('#bulkClass'), () => state.classes.map((c) => c.name));
+autocomplete($('#bulkSub'), () => (state.classes.find((c) => c.name.toLowerCase() === $('#bulkClass').value.trim().toLowerCase())?.children ?? []).map((s) => s.name));
+$('#bulkApply').addEventListener('click', async () => {
+  showError($('#bulkError'), '');
+  let action = $('#bulkAction').value, value = $('#bulkValue').value.trim();
+  if (!bulkPicked.size) return showError($('#bulkError'), 'Tick at least one item.');
+  if (action === 'move') { value = { category: $('#bulkClass').value.trim(), subclass: $('#bulkSub').value.trim() }; if (!value.category) return showError($('#bulkError'), 'Type a class.'); }
+  else if (action.startsWith('online')) { value = action === 'online_on'; action = 'online'; }
+  else if (value === '' && action !== 'cost_set') return showError($('#bulkError'), 'Type a number.');
+  const what = $('#bulkAction').selectedOptions[0].textContent;
+  if (!confirm(`${what}${typeof value === 'object' ? `: ${value.category}${value.subclass ? ' > ' + value.subclass : ''}` : typeof value === 'string' ? `: ${value}` : ''} for ${bulkPicked.size} items?`)) return;
+  try {
+    const r = await api('/api/items/bulk', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: [...bulkPicked], action, value }) });
+    toast(`Done: ${r.changed} items changed`);
+    closeSheet($('#bulkSheet')); loadItems(); loadCategories();
+  } catch (e) { showError($('#bulkError'), e.message); }
+});
+
 // ---------- highlighter ----------
 let hlColor = 'yellow';
 function paintColors() { document.querySelectorAll('.hl-dot').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.color === hlColor))); }

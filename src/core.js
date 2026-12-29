@@ -5,7 +5,8 @@ import { EventEmitter } from 'node:events';
 import { HttpError, str, parseId, wrap, rateLimit, tx } from './http.js';
 import { toMinor, toMajor } from './money.js';
 import { SECURITY_HEADERS } from './headers.js';
-import { backupRouter } from './backup.js';
+import { backupRouter, buildBackup } from './backup.js';
+import { makeJobs, settingsRouter } from './jobs.js';
 import { storeRouter } from './routes/store.js';
 import { activityRouter } from './routes/activity.js';
 import { permFor, permsOf, PERMS } from './perms.js';
@@ -348,6 +349,53 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
     res.json(present(getItem.get(id)));
   });
 
+  // Bulk edit: one change applied to many items at once (all or nothing).
+  stock.post('/items/bulk', (req, res) => {
+    const ids = Array.isArray(req.body?.ids) ? [...new Set(req.body.ids.map(Number).filter(Number.isInteger))] : [];
+    if (!ids.length) throw new HttpError(400, 'Choose at least one item');
+    if (ids.length > 2000) throw new HttpError(400, 'Too many items at once');
+    const action = req.body?.action, v = req.body?.value;
+    const changed = tx(db, () => {
+      let n = 0;
+      for (const id of ids) {
+        const it = getItem.get(id);
+        if (!it) continue;
+        if (action === 'price_set' || action === 'price_percent') {
+          const cur = db.prepare("SELECT amount FROM item_prices WHERE item_id = ? AND currency = 'NPR'").get(id)?.amount;
+          let next;
+          if (action === 'price_set') next = toMinor(v);
+          else {
+            const pct = Number(v);
+            if (!Number.isFinite(pct) || pct <= -100 || pct > 1000) throw new HttpError(400, 'Percent must be between -99 and 1000');
+            if (cur == null) continue;
+            next = Math.round((cur * (100 + pct)) / 100 / 100) * 100; // round to whole rupees
+          }
+          db.prepare("DELETE FROM item_prices WHERE item_id = ? AND currency = 'NPR'").run(id);
+          db.prepare("INSERT INTO item_prices (item_id, currency, amount) VALUES (?, 'NPR', ?)").run(id, next);
+        } else if (action === 'move') {
+          const cls = str(v?.category, 80), sub = str(v?.subclass, 80);
+          if (!cls) throw new HttpError(400, 'Choose a class');
+          ensureClass(cls, sub);
+          db.prepare('UPDATE items SET category = ?, subclass = ? WHERE id = ?').run(cls, sub, id);
+        } else if (action === 'reorder_level') {
+          const n2 = Number(v);
+          if (!Number.isInteger(n2) || n2 < 0) throw new HttpError(400, 'Low stock level must be 0 or more');
+          db.prepare('UPDATE items SET reorder_level = ? WHERE id = ?').run(n2, id);
+        } else if (action === 'online') {
+          db.prepare('UPDATE items SET active = ? WHERE id = ?').run(v ? 1 : 0, id);
+        } else if (action === 'cost_set') {
+          if (req.user.role !== 'admin') throw new HttpError(403, 'Only admins can set cost prices');
+          db.prepare('UPDATE items SET cost = ? WHERE id = ?').run(v === '' || v == null ? null : toMinor(v), id);
+        } else throw new HttpError(400, 'Unknown bulk change');
+        db.prepare("UPDATE items SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?").run(id);
+        n++;
+      }
+      return n;
+    });
+    audit(req, 'item.bulk', 'item', null, { action, value: action === 'move' ? `${v?.category}${v?.subclass ? ' > ' + v.subclass : ''}` : v, count: changed });
+    res.json({ changed });
+  });
+
   stock.post('/items/assign-barcodes', (req, res) => {
     const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(Number).filter(Number.isInteger) : null;
     const ean = (id) => {
@@ -653,6 +701,8 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
 
   app.use('/api', stock);
   app.use('/api/store', storeRouter({ db, audit, getItem }));
+  const jobs = makeJobs({ db, fetchFn, makeBackup: () => buildBackup({ db, photos }) });
+  app.use('/api/settings', settingsRouter({ jobs, audit }));
   app.use('/api/activity', activityRouter({ db }));
 
   // ---- Static ---------------------------------------------------------------
@@ -683,7 +733,8 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
   });
 
   app.locals.ctx = ctx;
-  app.locals.sweep = () => sweepExpired(ctx);
+  app.locals.sweep = async () => { await sweepExpired(ctx); await jobs.daily(); };
+  app.locals.jobs = jobs;
   return app;
 }
 

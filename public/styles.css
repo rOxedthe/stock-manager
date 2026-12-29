@@ -540,3 +540,12 @@ body.no-reports [data-needs~="reports"] { display: none !important; }
 .hl-input { width: 100%; box-sizing: border-box; margin-top: 4px; }
 .hl-actions { margin-top: 10px; }
 .hl-note { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.ins { margin-top: 14px; }
+.ins-grid { display: grid; gap: 14px; grid-template-columns: 1fr; }
+@media (min-width: 900px) { .ins-grid { grid-template-columns: 1fr 1fr; } }
+.ins h4 { margin: 14px 0 6px; }
+#reorder { margin: 14px 0; }
+.low-banner { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 12px; padding: 10px 14px;
+  border-radius: var(--radius-sm); background: #fff4e5; border: 1px solid #f3c27a; }
+.low-banner a { font-weight: 700; }
+code { background: var(--line); padding: 1px 5px; border-radius: 4px; }

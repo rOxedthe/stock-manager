@@ -21,7 +21,7 @@ export function permsOf(user) {
 export function permFor(method, path) {
   const p = path.replace(/\/+$/, '');
   const write = method !== 'GET' && method !== 'HEAD';
-  if (p.startsWith('/reports') || p.startsWith('/insights')) return 'reports';
+  if (/^\/(reports|store\/insights|store\/export|activity)(\/|$)/.test(p)) return 'reports';
   if (/^\/(orders|shipments)(\/|$)/.test(p)) return 'orders';
   if (/^\/payments\/\d+\/confirm$/.test(p)) return 'orders';
   if (!write) return null;

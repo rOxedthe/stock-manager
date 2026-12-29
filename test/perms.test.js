@@ -57,3 +57,26 @@ test('highlighter: colour + note saved for everyone, removable, in activity', as
   assert.ok(log.some((x) => /highlighted Highlight cap \(red\): Check stitching/.test(x)));
   assert.ok(log.some((x) => /removed the highlight on Highlight cap/.test(x)));
 });
+
+test('settings: secrets hidden, Telegram alert and Supabase backup sent with the right data', async () => {
+  const calls = [];
+  const t2 = await startApp({ fetchFn: async (url, init) => { calls.push({ url: String(url), init }); return new Response(JSON.stringify({ ok: true }), { status: 200 }); } });
+  try {
+    const ad = await t2.login('admin'); const st = await t2.login('staff');
+    assert.equal((await st.get('/api/settings')).status, 403);
+    const s = (await ad.put('/api/settings', { telegram_token: '123:ABC', telegram_chat: '999', alerts_on: '1', supabase_url: 'https://abcd.supabase.co', supabase_key: 'sekret', supabase_on: '1' })).data;
+    assert.equal(s.telegram_token, 'saved'); assert.equal(s.supabase_key, 'saved');
+    await seedItem(st, { name: 'Out cap', quantity: 0 });
+    const r = await ad.post('/api/settings/test-alert', {});
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.match(r.data.text, /OUT OF STOCK:\n- Out cap/);
+    assert.match(calls.at(-1).url, /api\.telegram\.org\/bot123%3AABC\/sendMessage/);
+    const b = await ad.post('/api/settings/backup-now', {});
+    assert.equal(b.status, 200, JSON.stringify(b.data));
+    const up = calls.at(-1);
+    assert.match(up.url, /^https:\/\/abcd\.supabase\.co\/storage\/v1\/object\/ronin-backups\/ronin-\d{4}-\d{2}-\d{2}\.jsonl$/);
+    assert.equal(up.init.headers.Authorization, 'Bearer sekret');
+    assert.match(String(up.init.body), /"format":"ronin-stock-backup"[\s\S]*Out cap[\s\S]*"end":true/);
+    assert.equal((await ad.put('/api/settings', { telegram_token: 'saved' })).data.telegram_token, 'saved', 'unchanged secret kept');
+  } finally { await t2.stop(); }
+});

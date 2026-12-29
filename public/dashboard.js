@@ -200,9 +200,9 @@ function kpi(label, value, sub, cls = '') {
   return el('div', { className: `kpi ${cls}` }, el('small', { textContent: label }), el('strong', { textContent: value }), el('span', { textContent: sub }));
 }
 
-document.querySelectorAll('.range button').forEach((b) => b.addEventListener('click', () => {
+document.querySelectorAll('.range button[data-days]').forEach((b) => b.addEventListener('click', () => {
   range = Number(b.dataset.days);
-  document.querySelectorAll('.range button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+  document.querySelectorAll('.range button[data-days]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
   load();
 }));
 
