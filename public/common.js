@@ -11,7 +11,9 @@ export const $$ = (s, root = document) => [...root.querySelectorAll(s)];
 
 /** Build an element safely (text is never parsed as HTML). */
 export function el(tag, props = {}, ...kids) {
-  const n = Object.assign(document.createElement(tag), props);
+  const { dataset, ...rest } = props;
+  const n = Object.assign(document.createElement(tag), rest);
+  if (dataset) Object.assign(n.dataset, dataset);
   for (const k of kids.flat()) if (k != null && k !== false) n.append(k);
   return n;
 }

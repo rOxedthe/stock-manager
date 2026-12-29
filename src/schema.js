@@ -364,7 +364,43 @@ const V8 = `
   CREATE INDEX idx_return_items_si ON return_items(sale_item_id);
 `;
 
-export const SCHEMA_VERSION = 8;
+// v9: staff permissions, extra photos, discount codes, settings (alerts, second backup).
+const V9 = `
+  ALTER TABLE users ADD COLUMN perms TEXT;
+  ALTER TABLE items ADD COLUMN highlight TEXT CHECK (highlight IS NULL OR highlight IN ('yellow','red','green','blue'));
+  ALTER TABLE items ADD COLUMN highlight_note TEXT NOT NULL DEFAULT '';
+  ALTER TABLE items ADD COLUMN highlight_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
+  ALTER TABLE items ADD COLUMN highlight_at TEXT;
+  CREATE TABLE item_photos (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_id    INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    photo      TEXT NOT NULL,
+    position   INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (${NOW})
+  );
+  CREATE INDEX idx_item_photos_item ON item_photos(item_id, position);
+  CREATE TABLE discount_codes (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    code       TEXT NOT NULL COLLATE NOCASE UNIQUE,
+    kind       TEXT NOT NULL CHECK (kind IN ('percent','amount')),
+    value      INTEGER NOT NULL CHECK (value > 0),
+    min_total  INTEGER NOT NULL DEFAULT 0,
+    max_uses   INTEGER,
+    uses       INTEGER NOT NULL DEFAULT 0,
+    ends_at    TEXT,
+    active     INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (${NOW})
+  );
+  ALTER TABLE orders ADD COLUMN discount_code TEXT;
+  ALTER TABLE orders ADD COLUMN discount INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE settings (
+    key        TEXT PRIMARY KEY,
+    value      TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (${NOW})
+  );
+`;
+
+export const SCHEMA_VERSION = 9;
 
 /** Bring the database up to date. `version` reads/writes the schema version ({ get, set }). */
 export function migrateSchema(db, version) {
@@ -385,4 +421,5 @@ export function migrateSchema(db, version) {
   step(6, () => db.exec(V6));
   step(7, () => db.exec(V7));
   step(8, () => db.exec(V8));
+  step(9, () => db.exec(V9));
 }

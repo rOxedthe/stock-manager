@@ -189,7 +189,9 @@ const qtyClass = (q) => (q === 0 ? 'out' : q <= 3 ? 'low' : '');
 const meta = (i) => [[i.category, i.subclass].filter(Boolean).join(' › '), i.size, i.color].filter(Boolean).join(' · ') || 'No details';
 
 function el(tag, props = {}, ...kids) {
-  const n = Object.assign(document.createElement(tag), props);
+  const { dataset, ...rest } = props;
+  const n = Object.assign(document.createElement(tag), rest);
+  if (dataset) Object.assign(n.dataset, dataset);
   n.append(...kids);
   return n;
 }
@@ -223,13 +225,14 @@ function renderList() {
   for (const item of state.items) {
     const thumb = el('div', { className: 'thumb' }, item.photo_url ? '' : el('span', { className: 'thumb-letter', textContent: (item.name || '?').trim().charAt(0).toUpperCase() }));
     if (item.photo_url) thumb.style.backgroundImage = `url("${item.photo_url}")`;
-    const card = el('button', { className: 'card', type: 'button' },
+    const card = el('button', { className: 'card' + (item.highlight ? ` hl hl-${item.highlight}` : ''), type: 'button' },
       thumb,
       el('div', { className: 'info' }, el('div', { className: 'name', textContent: item.name }),
-        el('div', { className: 'muted', textContent: meta(item) })),
+        el('div', { className: 'muted', textContent: meta(item) }),
+        item.highlight ? el('div', { className: 'hl-note', textContent: item.highlight_note || 'Highlighted' }) : ''),
       el('span', { className: `badge ${qtyClass(item.quantity)}`, textContent: String(item.quantity) }));
     card.addEventListener('click', () => openDetail(item.id));
-    const del = el('button', { type: 'button', className: 'card-del', title: 'Delete', ariaLabel: `Delete ${item.name} ${[item.size, item.color].filter(Boolean).join(' ')}` });
+    const del = el('button', { type: 'button', className: 'card-del', title: 'Delete', dataset: { needs: 'delete' }, ariaLabel: `Delete ${item.name} ${[item.size, item.color].filter(Boolean).join(' ')}` });
     del.append(icon('trash'));
     del.addEventListener('click', () => deleteItem(item));
     list.append(el('li', { className: 'card-row' }, card, del));
@@ -251,6 +254,10 @@ async function loadItems() {
   }
   try {
     state.items = await api(`/api/items?${p}`);
+    const marked = state.items.filter((i) => i.highlight).length;
+    $('#hlFilter').hidden = !marked && !state.onlyHighlighted;
+    $('#hlFilter').textContent = `Highlighted (${marked})`;
+    if (state.onlyHighlighted) state.items = state.items.filter((i) => i.highlight);
     renderList();
   } catch (e) { toast(e.message); }
 }
@@ -308,7 +315,7 @@ function renderClassTree() {
   const row = (node, parent) => {
     const rename = el('button', { type: 'button', className: 'btn ghost', textContent: 'Rename' });
     rename.addEventListener('click', () => { const n = prompt('New name:', node.name)?.trim(); if (n && n !== node.name) call(`/api/classes/${node.id}`, 'PATCH', { name: n }); });
-    const del = el('button', { type: 'button', className: 'btn ghost danger-text', textContent: 'Delete' });
+    const del = el('button', { type: 'button', className: 'btn ghost danger-text', textContent: 'Delete', dataset: { needs: 'delete' } });
     del.addEventListener('click', () => { if (confirm(`Delete "${node.name}"${parent ? '' : ' and its subclasses'}?`)) call(`/api/classes/${node.id}`, 'DELETE'); });
     const btns = [rename, del];
     if (!parent) {
@@ -499,6 +506,7 @@ $('#addBtn').addEventListener('click', () => openForm());
 // ---------- detail ----------
 function renderDetail(item) {
   state.current = item;
+  renderHighlight(item);
   $('#detailName').textContent = item.name;
   const priceText = Object.entries(item.prices ?? {}).map(([c, v]) => `${c} ${v}`).join(', ');
   $('#detailMeta').textContent = [meta(item), item.sku && `SKU ${item.sku}`, item.barcode && `Barcode ${item.barcode}`,
@@ -548,6 +556,39 @@ async function adjust(delta, reason = '') {
     loadItems();
   } catch (e) { showError($('#detailError'), e.message); }
 }
+
+// ---------- highlighter ----------
+let hlColor = 'yellow';
+function paintColors() { document.querySelectorAll('.hl-dot').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.color === hlColor))); }
+function renderHighlight(item) {
+  hlColor = item.highlight || 'yellow';
+  paintColors();
+  $('#hlNote').value = item.highlight_note || '';
+  $('#hlNow').hidden = !item.highlight;
+  $('#hlNow').className = `hl-now hl-${item.highlight}`;
+  $('#hlNow').textContent = item.highlight ? `${item.highlight_note || 'Highlighted'}  (by ${item.highlight_by_name || 'someone'}, ${new Date(item.highlight_at).toLocaleString()})` : '';
+  $('#hlSave').textContent = item.highlight ? 'Save highlight' : 'Highlight';
+  $('#hlRemove').hidden = !item.highlight;
+}
+document.querySelectorAll('.hl-dot').forEach((b) => b.addEventListener('click', () => { hlColor = b.dataset.color; paintColors(); }));
+$('#hlSave').addEventListener('click', async () => {
+  try {
+    renderDetail(await api(`/api/items/${state.current.id}/highlight`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ color: hlColor, note: $('#hlNote').value.trim() }) }));
+    toast('Highlighted for everyone'); loadItems();
+  } catch (e) { showError($('#detailError'), e.message); }
+});
+$('#hlRemove').addEventListener('click', async () => {
+  try {
+    renderDetail(await api(`/api/items/${state.current.id}/highlight`, { method: 'DELETE' }));
+    toast('Highlight removed'); loadItems();
+  } catch (e) { showError($('#detailError'), e.message); }
+});
+state.onlyHighlighted = false;
+$('#hlFilter').addEventListener('click', () => {
+  state.onlyHighlighted = !state.onlyHighlighted;
+  $('#hlFilter').setAttribute('aria-pressed', String(state.onlyHighlighted));
+  loadItems();
+});
 
 $('#plusBtn').addEventListener('click', () => adjust(1));
 $('#minusBtn').addEventListener('click', () => adjust(-1));

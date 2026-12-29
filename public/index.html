@@ -36,12 +36,13 @@
     </div>
     <div class="list-head">
       <p id="summary" class="muted"></p>
+      <button type="button" class="btn hl-filter" id="hlFilter" aria-pressed="false" hidden>Highlighted</button>
       <span class="row flush">
-        <a class="btn" href="/receive.html">Receive delivery</a>
+        <a class="btn" data-needs="adjust" href="/receive.html">Receive delivery</a>
         <a class="btn" href="/count.html">Stock count</a>
-        <a class="btn" href="/labels.html">Print labels</a>
-        <button type="button" class="btn" id="classesBtn">Classes</button>
-        <button type="button" class="btn" id="importBtn">Import Excel</button>
+        <a class="btn" data-needs="edit_items" href="/labels.html">Print labels</a>
+        <button type="button" class="btn" id="classesBtn" data-needs="edit_items">Classes</button>
+        <button type="button" class="btn" id="importBtn" data-needs="edit_items">Import Excel</button>
       </span>
     </div>
     <ul id="list" class="list"></ul>
@@ -51,7 +52,7 @@
     </div>
   </main>
 
-  <button id="addBtn" class="fab" type="button" aria-label="Add item">+</button>
+  <button id="addBtn" data-needs="edit_items" class="fab" type="button" aria-label="Add item">+</button>
 
   <!-- Add / edit form -->
   <section id="formSheet" class="sheet" hidden aria-modal="true" role="dialog" aria-labelledby="formTitle">
@@ -134,35 +135,52 @@
       <div class="sheet-head">
         <button type="button" class="btn ghost" data-close>Back</button>
         <h2 id="detailTitle">Item</h2>
-        <button type="button" class="btn ghost" id="editBtn">Edit</button>
+        <button type="button" class="btn ghost" id="editBtn" data-needs="edit_items">Edit</button>
       </div>
       <div class="photo-box"><img id="detailPhoto" alt="" hidden><div id="detailNoPhoto" class="photo-placeholder">No photo</div></div>
       <h3 id="detailName"></h3>
       <p id="detailMeta" class="muted"></p>
 
       <div class="stepper">
-        <button type="button" class="btn big" id="minusBtn" aria-label="Remove one">−</button>
+        <button type="button" class="btn big" id="minusBtn" data-needs="adjust" aria-label="Remove one">−</button>
         <div class="qty"><span id="detailQty">0</span><small>in stock</small></div>
-        <button type="button" class="btn big primary" id="plusBtn" aria-label="Add one">+</button>
+        <button type="button" class="btn big primary" id="plusBtn" data-needs="adjust" aria-label="Add one">+</button>
       </div>
-      <div class="row">
+      <div class="row" data-needs="adjust">
         <input id="adjustAmount" type="number" inputmode="numeric" step="1" placeholder="± amount" aria-label="Amount to add or remove">
         <input id="adjustReason" placeholder="Reason (optional)" maxlength="200">
-        <button type="button" class="btn" id="applyAdjust">Apply</button>
+        <button type="button" class="btn" id="applyAdjust" data-needs="adjust">Apply</button>
       </div>
       <p id="detailError" class="error" role="alert" hidden></p>
 
       <div class="variants-head">
         <h4>Sizes &amp; colours</h4>
-        <button type="button" class="btn primary" id="addVariantBtn">+ Add size / colour</button>
+        <button type="button" class="btn primary" id="addVariantBtn" data-needs="edit_items">+ Add size / colour</button>
       </div>
       <ul id="variants" class="variants"></ul>
+
+      <h4>Highlight</h4>
+      <div id="hlBox" class="hl-box">
+        <p id="hlNow" class="hl-now" hidden></p>
+        <div class="hl-colors" role="group" aria-label="Highlight colour">
+          <button type="button" class="hl-dot hl-yellow" data-color="yellow" aria-pressed="false">Yellow</button>
+          <button type="button" class="hl-dot hl-red" data-color="red" aria-pressed="false">Red</button>
+          <button type="button" class="hl-dot hl-green" data-color="green" aria-pressed="false">Green</button>
+          <button type="button" class="hl-dot hl-blue" data-color="blue" aria-pressed="false">Blue</button>
+        </div>
+        <label class="sr-only" for="hlNote">Highlight note</label>
+        <input id="hlNote" class="hl-input" maxlength="200" placeholder="Why? e.g. Check stitching, reorder, keep for customer">
+        <div class="row hl-actions">
+          <button type="button" class="btn primary grow" id="hlSave">Highlight</button>
+          <button type="button" class="btn grow danger-text" id="hlRemove" hidden>Remove highlight</button>
+        </div>
+      </div>
 
       <h4>History</h4>
       <ul id="history" class="history"></ul>
       <div class="danger-zone">
-        <button type="button" class="btn danger" id="deleteBtn">Delete this size / colour</button>
-        <button type="button" class="btn danger" id="deleteProductBtn" hidden>Delete whole product</button>
+        <button type="button" class="btn danger" id="deleteBtn" data-needs="delete">Delete this size / colour</button>
+        <button type="button" class="btn danger" id="deleteProductBtn" data-needs="delete" hidden>Delete whole product</button>
       </div>
     </div>
   </section>

@@ -7,6 +7,8 @@ import { toMinor, toMajor } from './money.js';
 import { SECURITY_HEADERS } from './headers.js';
 import { backupRouter } from './backup.js';
 import { storeRouter } from './routes/store.js';
+import { activityRouter } from './routes/activity.js';
+import { permFor, permsOf, PERMS } from './perms.js';
 import { readXlsx, readDelimited, toRecords, imageExt } from './sheet.js';
 import { attachUser, originCheck, requireStaff, authRouter, usersRouter } from './auth.js';
 import { createTracker, trackingRouter } from './tracking.js';
@@ -120,7 +122,8 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
         prices.get(p.item_id)[p.currency] = toMajor(p.amount);
       }
     }
-    const out = list.map((row) => ({ ...row, cost: row.cost == null ? null : toMajor(row.cost), active: !!row.active, photo_url: row.photo ? `/uploads/${row.photo}` : null, prices: prices.get(row.id) ?? {} }));
+    const who = new Map(db.prepare("SELECT id, coalesce(nullif(name, ''), username) n FROM users WHERE role <> 'customer'").all().map((u) => [u.id, u.n]));
+    const out = list.map((row) => ({ ...row, highlight_by_name: row.highlight_by ? who.get(row.highlight_by) ?? '' : '', cost: row.cost == null ? null : toMajor(row.cost), active: !!row.active, photo_url: row.photo ? `/uploads/${row.photo}` : null, prices: prices.get(row.id) ?? {} }));
     return Array.isArray(rows) ? out : out[0];
   };
 
@@ -210,6 +213,13 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
     res.on('close', stop);
   });
 
+  // Staff permissions (set per person on the Team page). Admins pass everything.
+  app.use('/api', (req, _res, next) => {
+    if (req.user?.role !== 'staff') return next();
+    const need = permFor(req.method, req.path);
+    if (need && !permsOf(req.user)[need]) return next(new HttpError(403, `You do not have permission to do that (${PERMS[need].split(' (')[0].toLowerCase()}). Ask an admin.`));
+    next();
+  });
   app.use('/api/backup', backupRouter({ db, photos, audit, beforeRestore, onChange: () => bus.emit('change', { what: 'restore' }) }));
 
   app.use('/api/auth', authRouter({ db, config, audit }));
@@ -317,6 +327,27 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
 
   // Give every item without a barcode its own shop barcode (EAN-13 starting with 20,
   // the range kept for in-store codes), so labels can be printed and scanned at the counter.
+  // Highlighter: mark an item with a colour and a note for everyone; remove it when done.
+  const COLORS = ['yellow', 'red', 'green', 'blue'];
+  stock.put('/items/:id/highlight', (req, res) => {
+    const id = parseId(req.params.id);
+    const item = getItem.get(id);
+    if (!item) throw new HttpError(404, 'Item not found');
+    const color = COLORS.includes(req.body?.color) ? req.body.color : 'yellow';
+    const note = str(req.body?.note, 200);
+    db.prepare(`UPDATE items SET highlight = ?, highlight_note = ?, highlight_by = ?, highlight_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`).run(color, note, req.user.id, id);
+    audit(req, 'item.highlight', 'item', id, { name: item.name, color, note });
+    res.json(present(getItem.get(id)));
+  });
+  stock.delete('/items/:id/highlight', (req, res) => {
+    const id = parseId(req.params.id);
+    const item = getItem.get(id);
+    if (!item) throw new HttpError(404, 'Item not found');
+    db.prepare("UPDATE items SET highlight = NULL, highlight_note = '', highlight_by = NULL, highlight_at = NULL WHERE id = ?").run(id);
+    audit(req, 'item.unhighlight', 'item', id, { name: item.name, note: item.highlight_note });
+    res.json(present(getItem.get(id)));
+  });
+
   stock.post('/items/assign-barcodes', (req, res) => {
     const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(Number).filter(Number.isInteger) : null;
     const ean = (id) => {
@@ -447,7 +478,7 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
       return true;
     });
     if (!applied) return res.json(present(getItem.get(id)));
-    audit(req, 'stock.adjust', 'item', id, { delta, reason });
+    audit(req, 'stock.adjust', 'item', id, { delta, reason, name: [getItem.get(id)?.name, getItem.get(id)?.size, getItem.get(id)?.color].filter(Boolean).join(' ') });
     res.json(present(getItem.get(id)));
   });
 
@@ -622,6 +653,7 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
 
   app.use('/api', stock);
   app.use('/api/store', storeRouter({ db, audit, getItem }));
+  app.use('/api/activity', activityRouter({ db }));
 
   // ---- Static ---------------------------------------------------------------
   app.get('/uploads/:name', (req, res, next) => {
