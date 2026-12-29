@@ -217,7 +217,7 @@ async function renderKpis() {
 // Live: refresh when anyone changes stock or orders.
 try {
   const es = new EventSource('/api/events');
-  es.addEventListener('change', () => { clearTimeout(window.__liveT); window.__liveT = setTimeout(() => { loadItems(); }, 400); });
+  es.addEventListener('change', () => { clearTimeout(window.__liveT); window.__liveT = setTimeout(async () => { loadItems(); await loadCategories(); if (!$('#classesSheet').hidden) renderClassTree(); }, 400); });
 } catch { /* older browser: manual refresh */ }
 
 function renderList() {
