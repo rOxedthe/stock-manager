@@ -142,6 +142,7 @@ export async function shrinkImage(file, maxSide = 1600, quality = 0.85) {
  */
 export function autocomplete(input, source) {
   input.setAttribute('autocomplete', 'off');
+  const touch = matchMedia('(pointer: coarse)').matches;
   const box = document.createElement('div');
   box.className = 'ac-list';
   box.hidden = true;
@@ -174,6 +175,9 @@ export function autocomplete(input, source) {
     const list = matches(typed);
     show(list);
     // Fill in the nearest match, unless the person is deleting.
+    // Phones: never fill in while typing (phone keyboards then repeat the word, e.g. "BlackBlack");
+    // the suggestions show as a list to tap instead.
+    if (touch || e.isComposing || e.inputType === 'insertCompositionText' || e.inputType === 'insertReplacementText') return;
     if (e.inputType?.startsWith('delete') || !list.length || input.selectionStart !== typed.length) return;
     const best = list[0];
     if (best.toLowerCase().startsWith(typed.toLowerCase())) {
@@ -196,6 +200,9 @@ export function autocomplete(input, source) {
   input.addEventListener('blur', () => {
     setTimeout(() => { box.hidden = true; }, 150);
     // Same name typed in different capitals: use the saved spelling.
+    const v0 = input.value.trim();
+    const half = v0.length % 2 === 0 && v0.length >= 4 && v0.slice(0, v0.length / 2).toLowerCase() === v0.slice(v0.length / 2).toLowerCase() ? v0.slice(0, v0.length / 2) : null;
+    if (half && source().some((v) => String(v).toLowerCase() === half.toLowerCase())) input.value = half;
     const same = source().find((v) => String(v).toLowerCase() === input.value.trim().toLowerCase());
     if (same && same !== input.value) input.value = same;
   });
