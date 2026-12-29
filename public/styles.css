@@ -492,3 +492,15 @@ body[data-role="admin"] .admin-only-inline { display: inline; }
 .r-qty { padding: 6px; text-align: center; }
 .rc-ret { color: var(--danger); }
 @media (max-width: 600px) { .return-line { grid-template-columns: 1fr 70px; } .return-line select { grid-column: 1 / -1; } }
+
+/* Phones: nothing may widen the page (that pushed the + button and tab bar off screen). */
+html, body { overflow-x: clip; }
+.list-head { flex-wrap: wrap; }
+.list-head > .row { min-width: 0; max-width: 100%; }
+@media (max-width: 700px) {
+  .list-head > .row { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; padding-bottom: 2px; width: 100%; }
+  .list-head > .row::-webkit-scrollbar { display: none; }
+  .list-head > .row > .btn { flex: 0 0 auto; }
+  .rv-table { display: block; overflow-x: auto; }
+  .rv-n { width: 72px; }
+}
