@@ -34,10 +34,27 @@ function renderCart() {
   }));
   const sub = cart.lines.reduce((n, l) => n + l.price * l.qty, 0);
   const ship = fulfilment() === 'delivery' ? Math.round((cfg.shipping_fees?.[cart.currency] ?? 0) * 100) : 0;
+  // A code checked against an older cart is checked again when the cart changes.
+  if (applied && applied.sub !== sub) { applied = null; if ($('#code').value.trim()) checkCode(true); }
+  const disc = applied ? Math.round(applied.discount * 100) : 0;
   $('#totals').replaceChildren(
     el('dt', { textContent: 'Subtotal' }), el('dd', { textContent: money(sub, cart.currency) }),
+    ...(disc ? [el('dt', { textContent: `Discount (${applied.code})` }), el('dd', { textContent: '- ' + money(disc, cart.currency) })] : []),
     el('dt', { textContent: 'Delivery' }), el('dd', { textContent: ship ? money(ship, cart.currency) : 'Free' }),
-    el('dt', { textContent: 'Total' }), el('dd', {}, el('strong', { textContent: money(sub + ship, cart.currency) })));
+    el('dt', { textContent: 'Total' }), el('dd', {}, el('strong', { textContent: money(sub - disc + ship, cart.currency) })));
+}
+
+let applied = null; // { code, discount (major), sub (minor) }
+async function checkCode(quiet = false) {
+  const code = $('#code').value.trim();
+  const sub = cart.lines.reduce((n, l) => n + l.price * l.qty, 0);
+  if (!code) { applied = null; $('#codeMsg').textContent = ''; renderCart(); return; }
+  try {
+    const r = await api(`/api/shop/discount?code=${encodeURIComponent(code)}&currency=${cart.currency}&subtotal=${sub / 100}`);
+    applied = { ...r, sub };
+    $('#codeMsg').textContent = `${r.code}: ${r.label}`;
+  } catch (e) { applied = null; $('#codeMsg').textContent = quiet ? '' : e.message; }
+  renderCart();
 }
 
 function renderMethods() {
@@ -77,6 +94,7 @@ $('#form').addEventListener('submit', async (e) => {
       contact: { name: $('#name').value, phone: $('#phone').value, email: $('#email').value },
       shipping: { address: $('#address').value, city: $('#city').value, district: $('#district').value },
       note: $('#note').value,
+      discount_code: applied?.code ?? '',
     } });
     saveCart({ currency: cart.currency, lines: [] });
     try { sessionStorage.removeItem('checkout-ref'); } catch { /* ignore */ }
@@ -95,3 +113,5 @@ $('#form').addEventListener('submit', async (e) => {
   renderMethods();
   toggleAddress();
 })();
+$('#applyCode').addEventListener('click', () => checkCode());
+$('#code').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); checkCode(); } });

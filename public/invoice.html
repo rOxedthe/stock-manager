@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111827">
+  <title>Invoice - Stock Manager</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Ronin Stock">
+</head>
+<body class="invoice-page">
+  <div class="inv-bar no-print">
+    <a class="btn" href="javascript:history.back()" id="invBack">Back</a>
+    <span class="muted">To save as PDF: press Print, then choose "Save as PDF".</span>
+    <button type="button" class="btn primary" id="invPrint">Print / Save as PDF</button>
+  </div>
+  <main id="main"><article id="invoice" class="invoice"><p class="muted">Loading...</p></article></main>
+  <script type="module" src="/invoice.js"></script>
+</body>
+</html>

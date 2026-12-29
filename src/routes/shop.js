@@ -1,6 +1,7 @@
 import express from 'express';
 import { HttpError, wrap, str, safeEqual, rateLimit } from '../http.js';
-import { createOrder, loadOrder } from '../orders.js';
+import { createOrder, loadOrder, checkDiscount } from '../orders.js';
+import { toMinor, toMajor } from '../money.js';
 import { requireRole } from '../auth.js';
 
 export function shopRouter(ctx) {
@@ -13,6 +14,16 @@ export function shopRouter(ctx) {
     const c = String(req.query.currency || 'NPR').toUpperCase();
     return config.currencies.includes(c) ? c : 'NPR';
   };
+
+  // Check a discount code before ordering (the order itself checks it again).
+  const codeLimit = rateLimit({ windowMs: 60_000, max: 20 });
+  r.get('/discount', codeLimit, (req, res) => {
+    const currency = currencyOf(req);
+    const subtotal = toMinor(Number(req.query.subtotal) || 0);
+    const d = checkDiscount(db, str(req.query.code, 40), currency, subtotal);
+    if (!d) throw new HttpError(400, 'Type a code');
+    res.json({ code: d.code, discount: toMajor(d.amount), label: d.kind === 'percent' ? `${d.value}% off` : `Rs ${toMajor(d.value)} off` });
+  });
 
   r.get('/config', (req, res) => {
     const currency = currencyOf(req);
@@ -39,14 +50,17 @@ export function shopRouter(ctx) {
        WHERE p.active = 1
        ORDER BY p.id DESC, i.id`,
     ).all(currency);
+    const extraPhotos = db.prepare('SELECT photo FROM item_photos WHERE item_id = ? ORDER BY position, id');
     const byProduct = new Map();
     for (const row of rows) {
       let p = byProduct.get(row.pid);
       if (!p) {
-        p = { id: row.pid, name: row.pname, description: row.description, category: row.category, photo_url: null, variants: [] };
+        p = { id: row.pid, name: row.pname, description: row.description, category: row.category, photo_url: null, photos: [], variants: [] };
         byProduct.set(row.pid, p);
       }
       if (!p.photo_url && row.photo) p.photo_url = `/uploads/${row.photo}`;
+      if (row.photo && !p.photos.includes(`/uploads/${row.photo}`)) p.photos.push(`/uploads/${row.photo}`);
+      for (const x of extraPhotos.all(row.id)) if (!p.photos.includes(`/uploads/${x.photo}`)) p.photos.push(`/uploads/${x.photo}`);
       p.variants.push({
         id: row.id, size: row.size, color: row.color,
         label: [row.size, row.color].filter(Boolean).join(' / ') || 'Standard',

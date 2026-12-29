@@ -45,6 +45,22 @@
     <label class="check"><input type="checkbox" id="flagged"> Needs attention (refund due)</label>
     <p id="listStatus" class="muted" role="status"></p>
     <ul id="list" class="list"></ul>
+
+    <section class="panel codes" aria-labelledby="h-codes" data-needs="edit_items">
+      <h2 id="h-codes">Discount codes for the online shop</h2>
+      <p class="muted">Customers type the code at checkout. Turn a code off any time; it stops working straight away.</p>
+      <form id="codeForm" class="code-form">
+        <label class="field">Code <input id="cCode" maxlength="40" placeholder="DASHAIN10" required autocomplete="off"></label>
+        <label class="field">Type <select id="cKind"><option value="percent">Percent off</option><option value="amount">Rupees off</option></select></label>
+        <label class="field">How much <input id="cValue" type="number" min="1" step="1" required inputmode="numeric"></label>
+        <label class="field">Order at least (Rs, optional) <input id="cMin" type="number" min="0" step="1" inputmode="numeric"></label>
+        <label class="field">How many times (optional) <input id="cMax" type="number" min="1" step="1" inputmode="numeric"></label>
+        <label class="field">Last day (optional) <input id="cEnds" type="date"></label>
+        <button class="btn primary" type="submit">Add code</button>
+      </form>
+      <p id="codeError" class="error" role="alert" hidden></p>
+      <ul id="codeList" class="plain-list stack"></ul>
+    </section>
   </main>
 
   <section id="detail" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="detailTitle">
@@ -60,6 +76,7 @@
   <script type="module" src="/nav.js"></script>
 
   <script type="module" src="/orders.js"></script>
+  <script type="module" src="/codes.js"></script>
   <script type="module" src="/install.js"></script>
 </body>
 </html>

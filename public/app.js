@@ -507,6 +507,7 @@ $('#addBtn').addEventListener('click', () => openForm());
 function renderDetail(item) {
   state.current = item;
   renderHighlight(item);
+  renderGallery(item);
   $('#detailName').textContent = item.name;
   const priceText = Object.entries(item.prices ?? {}).map(([c, v]) => `${c} ${v}`).join(', ');
   $('#detailMeta').textContent = [meta(item), item.sku && `SKU ${item.sku}`, item.barcode && `Barcode ${item.barcode}`,
@@ -556,6 +557,103 @@ async function adjust(delta, reason = '') {
     loadItems();
   } catch (e) { showError($('#detailError'), e.message); }
 }
+
+// ---------- low-stock banner (once a day, can be closed) ----------
+async function lowBanner() {
+  const today = new Date().toISOString().slice(0, 10);
+  if (localStorage.getItem('low-banner-closed') === today) return;
+  let list;
+  try { list = await api('/api/store/reorder'); } catch { return; }
+  const b = $('#lowBanner');
+  b.hidden = !list.length;
+  if (!list.length) return;
+  const out = list.filter((x) => x.quantity <= 0).length;
+  const close = el('button', { type: 'button', className: 'btn ghost', textContent: 'Hide for today' });
+  close.addEventListener('click', () => { localStorage.setItem('low-banner-closed', today); b.hidden = true; });
+  b.replaceChildren(el('span', {}, el('strong', { textContent: `${list.length} item${list.length === 1 ? '' : 's'} to reorder` }),
+    ` (${out} out of stock, ${list.length - out} running low). `, el('a', { href: '/reports.html#reorder', textContent: 'See the reorder list' })), close);
+}
+lowBanner();
+window.addEventListener('live-change', lowBanner);
+
+// ---------- bulk edit ----------
+const bulkPicked = new Set();
+const bulkLabel = { price_percent: 'Percent (use -10 to lower)', price_set: 'New price NPR', reorder_level: 'Warn when stock is at or below', cost_set: 'Cost price NPR' };
+function bulkMode() {
+  const a = $('#bulkAction').value;
+  $('#bulkMoveRow').hidden = a !== 'move';
+  $('#bulkValueRow').hidden = a === 'move' || a.startsWith('online');
+  if (bulkLabel[a]) $('#bulkValueLabel').firstChild.textContent = bulkLabel[a] + ' ';
+}
+function renderBulk() {
+  $('#bulkList').replaceChildren(...state.items.map((i) => {
+    const box = el('input', { type: 'checkbox', checked: bulkPicked.has(i.id) });
+    box.addEventListener('change', () => { box.checked ? bulkPicked.add(i.id) : bulkPicked.delete(i.id); bulkCount(); });
+    return el('li', { className: 'lb-row' }, box, el('span', { className: 'lb-name' }, el('strong', { textContent: i.name }),
+      el('small', { className: 'muted', textContent: [meta(i), i.prices?.NPR != null ? `Rs ${i.prices.NPR}` : 'no price'].filter(Boolean).join(' · ') })), el('span'));
+  }));
+  bulkCount();
+}
+const bulkCount = () => { $('#bulkCount').textContent = `${bulkPicked.size} of ${state.items.length} items ticked`; };
+$('#bulkBtn').addEventListener('click', () => {
+  bulkPicked.clear(); for (const i of state.items) bulkPicked.add(i.id);
+  showError($('#bulkError'), ''); bulkMode(); renderBulk(); openSheet($('#bulkSheet'));
+});
+$('#bulkAction').addEventListener('change', bulkMode);
+$('#bulkAll').addEventListener('click', () => { for (const i of state.items) bulkPicked.add(i.id); renderBulk(); });
+$('#bulkNone').addEventListener('click', () => { bulkPicked.clear(); renderBulk(); });
+autocomplete($('#bulkClass'), () => state.classes.map((c) => c.name));
+autocomplete($('#bulkSub'), () => (state.classes.find((c) => c.name.toLowerCase() === $('#bulkClass').value.trim().toLowerCase())?.children ?? []).map((s) => s.name));
+$('#bulkApply').addEventListener('click', async () => {
+  showError($('#bulkError'), '');
+  let action = $('#bulkAction').value, value = $('#bulkValue').value.trim();
+  if (!bulkPicked.size) return showError($('#bulkError'), 'Tick at least one item.');
+  if (action === 'move') { value = { category: $('#bulkClass').value.trim(), subclass: $('#bulkSub').value.trim() }; if (!value.category) return showError($('#bulkError'), 'Type a class.'); }
+  else if (action.startsWith('online')) { value = action === 'online_on'; action = 'online'; }
+  else if (value === '' && action !== 'cost_set') return showError($('#bulkError'), 'Type a number.');
+  const what = $('#bulkAction').selectedOptions[0].textContent;
+  if (!confirm(`${what}${typeof value === 'object' ? `: ${value.category}${value.subclass ? ' > ' + value.subclass : ''}` : typeof value === 'string' ? `: ${value}` : ''} for ${bulkPicked.size} items?`)) return;
+  try {
+    const r = await api('/api/items/bulk', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: [...bulkPicked], action, value }) });
+    toast(`Done: ${r.changed} items changed`);
+    closeSheet($('#bulkSheet')); loadItems(); loadCategories();
+  } catch (e) { showError($('#bulkError'), e.message); }
+});
+
+// ---------- extra photos ----------
+function renderGallery(item) {
+  const all = [...(item.photo_url ? [{ id: null, url: item.photo_url }] : []), ...(item.photos ?? [])];
+  $('#gallery').hidden = all.length < 2 && !(item.photos ?? []).length;
+  $('#gallery').replaceChildren(...all.map((p) => {
+    const img = el('button', { type: 'button', className: 'gal-thumb' + (p.id === null ? ' main' : ''), ariaLabel: p.id === null ? 'Main photo' : 'Show this photo' });
+    img.style.backgroundImage = `url("${p.url}")`;
+    img.addEventListener('click', () => { $('#detailPhoto').src = p.url; $('#detailPhoto').hidden = false; $('#detailNoPhoto').hidden = true; });
+    const tools = p.id === null ? el('small', { className: 'muted', textContent: 'Main' }) : el('span', { className: 'gal-tools', dataset: { needs: 'edit_items' } },
+      ...[['Make main', async () => { await api(`/api/items/${item.id}/photos/${p.id}/main`, { method: 'POST' }); }],
+        ['Remove', async () => { if (!confirm('Remove this photo?')) return false; await api(`/api/items/${item.id}/photos/${p.id}`, { method: 'DELETE' }); }]].map(([t, fn]) => {
+        const b = el('button', { type: 'button', className: 'btn ghost', textContent: t });
+        b.addEventListener('click', async () => { try { if ((await fn()) !== false) { renderDetail(await api(`/api/items/${item.id}`)); loadItems(); } } catch (e) { toast(e.message); } });
+        return b;
+      }));
+    return el('div', { className: 'gal-item' }, img, tools);
+  }));
+}
+async function addPhotos(files) {
+  let n = 0;
+  for (const f of files) {
+    const fd = new FormData();
+    fd.append('photo', await shrinkImage(f), 'photo.jpg');
+    try { await api(`/api/items/${state.current.id}/photos`, { method: 'POST', body: fd }); n++; } catch (e) { toast(e.message); break; }
+  }
+  if (n) { toast(`${n} photo${n === 1 ? '' : 's'} added`); renderDetail(await api(`/api/items/${state.current.id}`)); loadItems(); }
+}
+$('#galPick').addEventListener('change', (e) => { const f = [...e.target.files]; e.target.value = ''; if (f.length) addPhotos(f); });
+$('#galCamera').addEventListener('click', async () => {
+  if (useLiveCamera()) { const blob = await takePhoto(); if (blob) addPhotos([blob]); return; }
+  const inp = el('input', { type: 'file', accept: 'image/*' }); inp.setAttribute('capture', 'environment');
+  inp.addEventListener('change', () => { if (inp.files[0]) addPhotos([inp.files[0]]); });
+  inp.click();
+});
 
 // ---------- highlighter ----------
 let hlColor = 'yellow';

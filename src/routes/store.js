@@ -13,6 +13,7 @@ const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 const PAY = ['cash', 'qr', 'card'];
 const variantOf = (i) => [i.size, i.color].filter(Boolean).join(' / ');
 const major = (v) => (v == null ? null : toMajor(v));
+const localDayOf = (iso) => new Date(Date.parse(iso) + OFFSET_MIN * 60_000).toISOString().slice(0, 10);
 
 export function storeRouter({ db, audit, getItem }) {
   const r = express.Router();
@@ -257,6 +258,143 @@ export function storeRouter({ db, audit, getItem }) {
     db.prepare(`UPDATE counts SET status = 'cancelled', closed_at = ${NOW} WHERE id = ?`).run(c.id);
     audit(req, 'count.cancel', 'count', c.id, {});
     res.status(204).end();
+  });
+
+  // ---- Insights: best / worst sellers, dead stock, sales by staff ----
+  // Everything sold (shop + online, NPR, not cancelled), minus returns, per item.
+  const soldSince = (from) => db.prepare(
+    `SELECT item_id, SUM(q) units, SUM(rev) revenue, MAX(at) last_at FROM (
+       SELECT l.item_id, l.quantity q, CASE WHEN s.subtotal > 0 THEN l.line_total * s.total / s.subtotal ELSE 0 END rev, s.created_at at
+         FROM sale_items l JOIN sales s ON s.id = l.sale_id WHERE s.status = 'done' AND ${localDay('s.created_at')} >= ?
+       UNION ALL
+       SELECT ri.item_id, -ri.quantity, -ri.refund, NULL FROM return_items ri JOIN returns rt ON rt.id = ri.return_id WHERE ${localDay('rt.created_at')} >= ?
+       UNION ALL
+       SELECT l.item_id, l.quantity, l.line_total, o.created_at FROM order_items l JOIN orders o ON o.id = l.order_id
+         WHERE o.status <> 'cancelled' AND o.currency = 'NPR' AND ${localDay('o.created_at')} >= ?
+     ) WHERE item_id IS NOT NULL GROUP BY item_id`,
+  ).all(from, from, from);
+  const fromDays = (days) => new Date(Date.parse(today()) - (days - 1) * 864e5).toISOString().slice(0, 10);
+  const label = (i) => [i.name, [i.size, i.color].filter(Boolean).join(' / ')].filter(Boolean).join(' · ');
+
+  r.get('/insights', (req, res) => {
+    const days = Math.max(1, Math.min(Number(req.query.days) || 30, 365));
+    const deadDays = [30, 60, 90].includes(Number(req.query.dead)) ? Number(req.query.dead) : 60;
+    const admin = req.user.role === 'admin';
+    const items = db.prepare("SELECT i.*, (SELECT amount FROM item_prices p WHERE p.item_id = i.id AND p.currency = 'NPR') price FROM items i").all();
+    const sold = new Map(soldSince(fromDays(days)).map((x) => [x.item_id, x]));
+    const rows = items.map((i) => ({ id: i.id, name: label(i), category: i.category || 'Unclassified', quantity: i.quantity,
+      units: sold.get(i.id)?.units ?? 0, revenue: major(sold.get(i.id)?.revenue ?? 0) }));
+    const best = rows.filter((x) => x.units > 0).sort((a, b) => b.units - a.units || b.revenue - a.revenue).slice(0, 10);
+    const worst = rows.filter((x) => x.quantity > 0).sort((a, b) => a.units - b.units || b.quantity - a.quantity).slice(0, 10);
+    // Dead stock: on the shelf but nothing sold for deadDays (and older than that, so new items do not count).
+    const lastSold = new Map(soldSince('0000-00-00').map((x) => [x.item_id, x.last_at]));
+    const cutoff = fromDays(deadDays);
+    const dead = items.filter((i) => i.quantity > 0 && (lastSold.get(i.id) ?? i.created_at).slice(0, 10) < cutoff)
+      .map((i) => ({ id: i.id, name: label(i), quantity: i.quantity, last_sold: lastSold.get(i.id) ?? null,
+        value_at_price: major((i.price ?? 0) * i.quantity), ...(admin ? { value_at_cost: i.cost == null ? null : major(i.cost * i.quantity) } : {}) }))
+      .sort((a, b) => b.value_at_price - a.value_at_price);
+    const staff = db.prepare(
+      `SELECT coalesce(nullif(u.name, ''), u.username, 'Unknown') who, COUNT(*) sales, SUM(s.total) total, SUM(s.discount) discounts
+       FROM sales s LEFT JOIN users u ON u.id = s.user_id WHERE s.status = 'done' AND ${localDay('s.created_at')} >= ? GROUP BY s.user_id ORDER BY total DESC`,
+    ).all(fromDays(days)).map((x) => ({ ...x, total: major(x.total), discounts: major(x.discounts) }));
+    res.json({ days, dead_days: deadDays, best, worst, dead, staff });
+  });
+
+  // Monthly report for the accounts, as a spreadsheet (CSV opens in Excel).
+  r.get('/export/month.csv', (req, res) => {
+    const month = /^\d{4}-\d{2}$/.test(req.query.month ?? '') ? req.query.month : today().slice(0, 7);
+    const esc = (v) => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const out = [['Date', 'Type', 'Number', 'Item', 'Qty', 'Amount NPR', 'Payment', 'Staff / customer'].join(',')];
+    const sales = db.prepare(
+      `SELECT s.*, coalesce(nullif(u.name, ''), u.username, '') staff FROM sales s LEFT JOIN users u ON u.id = s.user_id
+       WHERE substr(${localDay('s.created_at')}, 1, 7) = ? ORDER BY s.id`).all(month);
+    let shop = 0, discounts = 0, refunds = 0, online = 0;
+    for (const s of sales) {
+      for (const l of db.prepare('SELECT * FROM sale_items WHERE sale_id = ?').all(s.id)) {
+        out.push([localDayOf(s.created_at), s.status === 'void' ? 'Shop sale (cancelled)' : 'Shop sale', s.number, `${l.name}${l.variant ? ` (${l.variant})` : ''}`, l.quantity, major(l.line_total), s.payment, s.staff].map(esc).join(','));
+      }
+      if (s.discount) out.push([localDayOf(s.created_at), 'Discount', s.number, s.discount_reason, '', -major(s.discount), s.payment, s.staff].map(esc).join(','));
+      if (s.status === 'done') { shop += s.total; discounts += s.discount; }
+    }
+    for (const rt of db.prepare(`SELECT * FROM returns WHERE substr(${localDay('created_at')}, 1, 7) = ? ORDER BY id`).all(month)) {
+      out.push([localDayOf(rt.created_at), 'Return', rt.number, rt.reason, '', -major(rt.refund), rt.method, ''].map(esc).join(','));
+      refunds += rt.refund;
+    }
+    for (const o of db.prepare(`SELECT * FROM orders WHERE currency = 'NPR' AND status <> 'cancelled' AND substr(${localDay('created_at')}, 1, 7) = ? ORDER BY id`).all(month)) {
+      out.push([localDayOf(o.created_at), 'Online order', o.number, '', '', major(o.total), o.payment_status, o.contact_name].map(esc).join(','));
+      online += o.total;
+    }
+    out.push('', ['Summary', month].join(','), ['Shop sales (after discounts)', major(shop)].join(','), ['Discounts given', major(discounts)].join(','),
+      ['Refunds', -major(refunds)].join(','), ['Online orders', major(online)].join(','), ['Total', major(shop - refunds + online)].join(','));
+    audit(req, 'export.month', 'report', month, {});
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="ronin-${month}.csv"`);
+    res.send('\ufeff' + out.join('\r\n'));
+  });
+
+  // ---- Reorder list: what is low or out, with the last supplier ----
+  r.get('/reorder', (_req, res) => {
+    const rows = db.prepare(
+      `SELECT i.*, (SELECT s.name FROM delivery_items di JOIN deliveries d ON d.id = di.delivery_id JOIN suppliers s ON s.id = d.supplier_id
+                    WHERE di.item_id = i.id ORDER BY d.id DESC LIMIT 1) supplier,
+              (SELECT s.phone FROM delivery_items di JOIN deliveries d ON d.id = di.delivery_id JOIN suppliers s ON s.id = d.supplier_id
+                    WHERE di.item_id = i.id ORDER BY d.id DESC LIMIT 1) supplier_phone
+       FROM items i WHERE i.active = 1 AND (i.quantity <= 0 OR (i.reorder_level > 0 AND i.quantity <= i.reorder_level))
+       ORDER BY i.quantity, i.name`,
+    ).all();
+    res.json(rows.map((i) => ({ id: i.id, name: label(i), quantity: i.quantity, reorder_level: i.reorder_level,
+      suggest: Math.max(1, (i.reorder_level || 2) * 2 - Math.max(0, i.quantity)), supplier: i.supplier ?? '', supplier_phone: i.supplier_phone ?? '' })));
+  });
+
+  // ---- Customers: everyone who bought, from shop sales (customer box) and online orders ----
+  const keyOf = (name, phone) => {
+    const digits = String(phone ?? '').replace(/\D/g, '');
+    if (digits.length >= 7) return 'p' + digits.slice(-10);
+    const n = String(name ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+    return n ? 'n' + n : null;
+  };
+  const splitCustomer = (text) => {
+    const t = String(text ?? '');
+    const phone = (t.match(/\+?\d[\d\s-]{6,}\d/) ?? [''])[0];
+    return { name: t.replace(phone, '').replace(/[,;/]+/g, ' ').trim(), phone: phone.replace(/[\s-]/g, '') };
+  };
+  const allPurchases = () => {
+    const out = [];
+    for (const s of db.prepare("SELECT id, number, customer, total, status, created_at FROM sales WHERE customer <> ''").all()) {
+      const c = splitCustomer(s.customer);
+      out.push({ key: keyOf(c.name, c.phone), name: c.name, phone: c.phone, email: '', kind: 'shop', id: s.id, number: s.number, total: s.status === 'done' ? s.total : 0, status: s.status, at: s.created_at });
+    }
+    for (const o of db.prepare("SELECT id, number, contact_name, contact_phone, contact_email, total, currency, status, created_at FROM orders WHERE currency = 'NPR'").all()) {
+      out.push({ key: keyOf(o.contact_name, o.contact_phone), name: o.contact_name, phone: o.contact_phone, email: o.contact_email, kind: 'online', id: o.id, number: o.number, total: o.status === 'cancelled' ? 0 : o.total, status: o.status, at: o.created_at });
+    }
+    return out.filter((x) => x.key);
+  };
+  r.get('/customers', (req, res) => {
+    const q = str(req.query.q, 60).toLowerCase();
+    const by = new Map();
+    for (const p of allPurchases()) {
+      const c = by.get(p.key) ?? { key: p.key, name: '', phone: '', email: '', visits: 0, spent: 0, last: '' };
+      c.name ||= p.name; c.phone ||= p.phone; c.email ||= p.email;
+      c.visits++; c.spent += p.total; if (p.at > c.last) c.last = p.at;
+      by.set(p.key, c);
+    }
+    let list = [...by.values()];
+    if (q) list = list.filter((c) => [c.name, c.phone, c.email].some((v) => String(v).toLowerCase().includes(q)));
+    list.sort((a, b) => b.last.localeCompare(a.last));
+    res.json(list.slice(0, 300).map((c) => ({ ...c, spent: major(c.spent) })));
+  });
+  r.get('/customers/:key', (req, res) => {
+    const key = str(req.params.key, 80);
+    const mine = allPurchases().filter((p) => p.key === key).sort((a, b) => b.at.localeCompare(a.at));
+    if (!mine.length) throw new HttpError(404, 'Customer not found');
+    const lines = (p) => p.kind === 'shop'
+      ? db.prepare('SELECT name, variant, quantity FROM sale_items WHERE sale_id = ?').all(p.id)
+      : db.prepare('SELECT name, variant, quantity FROM order_items WHERE order_id = ?').all(p.id);
+    res.json({
+      key, name: mine.find((p) => p.name)?.name ?? '', phone: mine.find((p) => p.phone)?.phone ?? '', email: mine.find((p) => p.email)?.email ?? '',
+      spent: major(mine.reduce((n, p) => n + p.total, 0)),
+      purchases: mine.map((p) => ({ kind: p.kind, id: p.id, number: p.number, total: major(p.total), status: p.status, at: p.at, items: lines(p) })),
+    });
   });
 
   // ---- Returns and exchanges ----

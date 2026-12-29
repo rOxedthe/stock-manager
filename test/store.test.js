@@ -122,3 +122,37 @@ test('assign barcodes: shop EAN-13 codes, only to items without one', async () =
   assert.match(code, /^20\d{11}$/);
   assert.equal((await staff.post('/api/items/assign-barcodes', { ids: [a.id] })).data.assigned, 0);
 });
+
+test('insights, monthly report, reorder list, bulk edit', async () => {
+  const a = await seedItem(staff, { name: 'Ins best', quantity: 20, prices: { NPR: 1000 }, extra: { category: 'InsClass', reorder_level: '5' } });
+  const b = await seedItem(staff, { name: 'Ins slow', quantity: 3, prices: { NPR: 2000 }, extra: { category: 'InsClass', reorder_level: '5' } });
+  await staff.post('/api/store/sales', { items: [{ item_id: a.id, quantity: 4 }], payment: 'cash' });
+  const ins = (await staff.get('/api/store/insights?days=30')).data;
+  assert.equal(ins.best.find((x) => x.id === a.id).units, 4);
+  assert.ok(ins.worst.some((x) => x.id === b.id));
+  assert.ok(ins.staff.length >= 1);
+  const csv = await staff.raw('GET', '/api/store/export/month.csv');
+  assert.equal(csv.status, 200);
+  assert.match(String(csv.data), /Shop sale.*Ins best/);
+  const ro = (await staff.get('/api/store/reorder')).data;
+  assert.ok(ro.some((x) => x.id === b.id) && !ro.some((x) => x.id === a.id));
+  const up = await staff.post('/api/items/bulk', { ids: [a.id, b.id], action: 'price_percent', value: 10 });
+  assert.equal(up.data.changed, 2, JSON.stringify(up.data));
+  assert.equal((await staff.get(`/api/items/${b.id}`)).data.prices.NPR, 2200);
+  await staff.post('/api/items/bulk', { ids: [a.id, b.id], action: 'move', value: { category: 'Moved', subclass: 'Sub' } });
+  assert.equal((await staff.get(`/api/items/${a.id}`)).data.subclass, 'Sub');
+  assert.ok((await staff.get('/api/classes')).data.some((c) => c.name === 'Moved' && c.children.some((s) => s.name === 'Sub')));
+  assert.equal((await staff.post('/api/items/bulk', { ids: [a.id], action: 'cost_set', value: 5 })).status, 403);
+});
+
+test('customers: shop and online purchases grouped by phone, with history', async () => {
+  const it = await seedItem(staff, { name: 'Cust tee', quantity: 20, prices: { NPR: 1000 } });
+  await staff.post('/api/store/sales', { items: [{ item_id: it.id, quantity: 1 }], payment: 'cash', customer: 'Sita Rai 9800000001' });
+  await staff.post('/api/store/sales', { items: [{ item_id: it.id, quantity: 2 }], payment: 'qr', customer: '980-000-0001' });
+  const list = (await staff.get('/api/store/customers?q=sita')).data;
+  assert.equal(list.length, 1);
+  assert.deepEqual([list[0].name, list[0].visits, list[0].spent], ['Sita Rai', 2, 3000]);
+  const one = (await staff.get(`/api/store/customers/${list[0].key}`)).data;
+  assert.equal(one.purchases.length, 2);
+  assert.equal(one.purchases[0].items[0].name, 'Cust tee');
+});

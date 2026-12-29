@@ -5,7 +5,8 @@ import { EventEmitter } from 'node:events';
 import { HttpError, str, parseId, wrap, rateLimit, tx } from './http.js';
 import { toMinor, toMajor } from './money.js';
 import { SECURITY_HEADERS } from './headers.js';
-import { backupRouter } from './backup.js';
+import { backupRouter, buildBackup } from './backup.js';
+import { makeJobs, settingsRouter } from './jobs.js';
 import { storeRouter } from './routes/store.js';
 import { activityRouter } from './routes/activity.js';
 import { permFor, permsOf, PERMS } from './perms.js';
@@ -348,6 +349,79 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
     res.json(present(getItem.get(id)));
   });
 
+  // Bulk edit: one change applied to many items at once (all or nothing).
+  stock.post('/items/bulk', (req, res) => {
+    const ids = Array.isArray(req.body?.ids) ? [...new Set(req.body.ids.map(Number).filter(Number.isInteger))] : [];
+    if (!ids.length) throw new HttpError(400, 'Choose at least one item');
+    if (ids.length > 2000) throw new HttpError(400, 'Too many items at once');
+    const action = req.body?.action, v = req.body?.value;
+    const changed = tx(db, () => {
+      let n = 0;
+      for (const id of ids) {
+        const it = getItem.get(id);
+        if (!it) continue;
+        if (action === 'price_set' || action === 'price_percent') {
+          const cur = db.prepare("SELECT amount FROM item_prices WHERE item_id = ? AND currency = 'NPR'").get(id)?.amount;
+          let next;
+          if (action === 'price_set') next = toMinor(v);
+          else {
+            const pct = Number(v);
+            if (!Number.isFinite(pct) || pct <= -100 || pct > 1000) throw new HttpError(400, 'Percent must be between -99 and 1000');
+            if (cur == null) continue;
+            next = Math.round((cur * (100 + pct)) / 100 / 100) * 100; // round to whole rupees
+          }
+          db.prepare("DELETE FROM item_prices WHERE item_id = ? AND currency = 'NPR'").run(id);
+          db.prepare("INSERT INTO item_prices (item_id, currency, amount) VALUES (?, 'NPR', ?)").run(id, next);
+        } else if (action === 'move') {
+          const cls = str(v?.category, 80), sub = str(v?.subclass, 80);
+          if (!cls) throw new HttpError(400, 'Choose a class');
+          ensureClass(cls, sub);
+          db.prepare('UPDATE items SET category = ?, subclass = ? WHERE id = ?').run(cls, sub, id);
+        } else if (action === 'reorder_level') {
+          const n2 = Number(v);
+          if (!Number.isInteger(n2) || n2 < 0) throw new HttpError(400, 'Low stock level must be 0 or more');
+          db.prepare('UPDATE items SET reorder_level = ? WHERE id = ?').run(n2, id);
+        } else if (action === 'online') {
+          db.prepare('UPDATE items SET active = ? WHERE id = ?').run(v ? 1 : 0, id);
+        } else if (action === 'cost_set') {
+          if (req.user.role !== 'admin') throw new HttpError(403, 'Only admins can set cost prices');
+          db.prepare('UPDATE items SET cost = ? WHERE id = ?').run(v === '' || v == null ? null : toMinor(v), id);
+        } else throw new HttpError(400, 'Unknown bulk change');
+        db.prepare("UPDATE items SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?").run(id);
+        n++;
+      }
+      return n;
+    });
+    audit(req, 'item.bulk', 'item', null, { action, value: action === 'move' ? `${v?.category}${v?.subclass ? ' > ' + v.subclass : ''}` : v, count: changed });
+    res.json({ changed });
+  });
+
+  // ---- Discount codes for the online shop ----
+  const discOut = (d) => ({ ...d, active: !!d.active, value: d.kind === 'amount' ? toMajor(d.value) : d.value, min_total: toMajor(d.min_total) });
+  stock.get('/discounts', (_req, res) => res.json(db.prepare('SELECT * FROM discount_codes ORDER BY active DESC, id DESC').all().map(discOut)));
+  stock.post('/discounts', (req, res) => {
+    const b = req.body ?? {};
+    const code = str(b.code, 40).toUpperCase();
+    if (!/^[A-Z0-9_-]{3,40}$/.test(code)) throw new HttpError(400, 'Code: 3 to 40 letters or numbers, no spaces');
+    const kind = b.kind === 'amount' ? 'amount' : 'percent';
+    const value = kind === 'amount' ? toMinor(b.value) : Number(b.value);
+    if (!(value > 0) || (kind === 'percent' && (value > 100 || !Number.isInteger(value)))) throw new HttpError(400, kind === 'percent' ? 'Percent must be a whole number from 1 to 100' : 'Amount must be more than 0');
+    if (db.prepare('SELECT 1 FROM discount_codes WHERE code = ?').get(code)) throw new HttpError(409, `${code} already exists`);
+    const maxUses = b.max_uses === '' || b.max_uses == null ? null : Number(b.max_uses);
+    const ends = /^\d{4}-\d{2}-\d{2}$/.test(b.ends_on ?? '') ? `${b.ends_on}T18:14:59.999Z` : null; // end of that day in Nepal
+    const id = Number(db.prepare('INSERT INTO discount_codes (code, kind, value, min_total, max_uses, ends_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(code, kind, value, b.min_total ? toMinor(b.min_total) : 0, Number.isInteger(maxUses) && maxUses > 0 ? maxUses : null, ends).lastInsertRowid);
+    audit(req, 'discount.create', 'discount', id, { code });
+    res.status(201).json(discOut(db.prepare('SELECT * FROM discount_codes WHERE id = ?').get(id)));
+  });
+  stock.patch('/discounts/:id', (req, res) => {
+    const d = db.prepare('SELECT * FROM discount_codes WHERE id = ?').get(parseId(req.params.id));
+    if (!d) throw new HttpError(404, 'Code not found');
+    db.prepare('UPDATE discount_codes SET active = ? WHERE id = ?').run(req.body?.active ? 1 : 0, d.id);
+    audit(req, 'discount.update', 'discount', d.id, { code: d.code, active: !!req.body?.active });
+    res.json(discOut(db.prepare('SELECT * FROM discount_codes WHERE id = ?').get(d.id)));
+  });
+
   stock.post('/items/assign-barcodes', (req, res) => {
     const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(Number).filter(Number.isInteger) : null;
     const ean = (id) => {
@@ -384,7 +458,65 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
     const variants = row.product_id
       ? db.prepare('SELECT id, size, color, quantity, active FROM items WHERE product_id = ? ORDER BY size, color, id').all(row.product_id)
       : [];
-    res.json({ ...present(row), movements, variants: variants.map((v) => ({ ...v, active: !!v.active })) });
+    const photos = db.prepare('SELECT id, photo FROM item_photos WHERE item_id = ? ORDER BY position, id').all(row.id).map((p) => ({ id: p.id, url: `/uploads/${p.photo}` }));
+    res.json({ ...present(row), movements, photos, variants: variants.map((v) => ({ ...v, active: !!v.active })) });
+  });
+
+  // ---- Extra photos (the main one stays items.photo) ----
+  // Files of extra photos whose item was deleted are removed here (rows go with the item).
+  const cleanExtraPhotos = () => {
+    const used = new Set([...db.prepare('SELECT photo FROM items WHERE photo IS NOT NULL').all().map((r) => r.photo),
+      ...db.prepare('SELECT photo FROM item_photos').all().map((r) => r.photo)]);
+    const known = db.prepare("SELECT value FROM settings WHERE key = 'extra_photo_files'").get()?.value;
+    const list = known ? JSON.parse(known) : [];
+    const keep = list.filter((n) => used.has(n));
+    for (const n of list) if (!used.has(n)) removePhoto(n);
+    db.prepare("INSERT INTO settings (key, value) VALUES ('extra_photo_files', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(keep));
+  };
+  const trackExtra = (name) => {
+    const list = JSON.parse(db.prepare("SELECT value FROM settings WHERE key = 'extra_photo_files'").get()?.value ?? '[]');
+    list.push(name);
+    db.prepare("INSERT INTO settings (key, value) VALUES ('extra_photo_files', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(list));
+  };
+  stock.post('/items/:id/photos', upload.single('photo'), (req, res) => {
+    const id = parseId(req.params.id);
+    const item = getItem.get(id);
+    if (!item) throw new HttpError(404, 'Item not found');
+    if (!req.file) throw new HttpError(400, 'Choose a photo');
+    if (db.prepare('SELECT COUNT(*) n FROM item_photos WHERE item_id = ?').get(id).n >= 9) throw new HttpError(400, 'Up to 10 photos per item');
+    const name = checkUpload(req);
+    try {
+      if (!item.photo) db.prepare('UPDATE items SET photo = ? WHERE id = ?').run(name, id); // first photo becomes the main one
+      else {
+        const pos = db.prepare('SELECT COALESCE(MAX(position), 0) + 1 p FROM item_photos WHERE item_id = ?').get(id).p;
+        db.prepare('INSERT INTO item_photos (item_id, photo, position) VALUES (?, ?, ?)').run(id, name, pos);
+        trackExtra(name);
+      }
+    } catch (e) { removePhoto(name); throw e; }
+    audit(req, 'item.photo_add', 'item', id, { name: item.name });
+    res.status(201).json({ ok: true });
+  });
+  stock.delete('/items/:id/photos/:pid', (req, res) => {
+    const id = parseId(req.params.id);
+    const p = db.prepare('SELECT * FROM item_photos WHERE id = ? AND item_id = ?').get(parseId(req.params.pid), id);
+    if (!p) throw new HttpError(404, 'Photo not found');
+    db.prepare('DELETE FROM item_photos WHERE id = ?').run(p.id);
+    cleanExtraPhotos();
+    audit(req, 'item.photo_remove', 'item', id, { name: getItem.get(id)?.name });
+    res.status(204).end();
+  });
+  // Make an extra photo the main one (the old main photo becomes an extra).
+  stock.post('/items/:id/photos/:pid/main', (req, res) => {
+    const id = parseId(req.params.id);
+    const item = getItem.get(id);
+    const p = db.prepare('SELECT * FROM item_photos WHERE id = ? AND item_id = ?').get(parseId(req.params.pid), id);
+    if (!item || !p) throw new HttpError(404, 'Photo not found');
+    tx(db, () => {
+      db.prepare('UPDATE items SET photo = ? WHERE id = ?').run(p.photo, id);
+      if (item.photo) { db.prepare('UPDATE item_photos SET photo = ? WHERE id = ?').run(item.photo, p.id); trackExtra(item.photo); }
+      else db.prepare('DELETE FROM item_photos WHERE id = ?').run(p.id);
+    });
+    res.json({ ok: true });
   });
 
   const noCostForStaff = (req, _res, next) => { if (req.user.role !== 'admin' && req.body) delete req.body.cost; next(); };
@@ -499,6 +631,7 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
       }
     });
     removePhoto(existing.photo);
+    cleanExtraPhotos();
     audit(req, 'item.delete', 'item', id, { name: existing.name });
     res.status(204).end();
   });
@@ -518,6 +651,7 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
       db.prepare('DELETE FROM products WHERE id = ?').run(id);
     });
     for (const it of items) removePhoto(it.photo);
+    cleanExtraPhotos();
     audit(req, 'product.delete', 'product', id, { items: items.length, name: items[0]?.name });
     res.status(204).end();
   });
@@ -653,6 +787,8 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
 
   app.use('/api', stock);
   app.use('/api/store', storeRouter({ db, audit, getItem }));
+  const jobs = makeJobs({ db, fetchFn, makeBackup: () => buildBackup({ db, photos }) });
+  app.use('/api/settings', settingsRouter({ jobs, audit }));
   app.use('/api/activity', activityRouter({ db }));
 
   // ---- Static ---------------------------------------------------------------
@@ -683,7 +819,8 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
   });
 
   app.locals.ctx = ctx;
-  app.locals.sweep = () => sweepExpired(ctx);
+  app.locals.sweep = async () => { await sweepExpired(ctx); await jobs.daily(); };
+  app.locals.jobs = jobs;
   return app;
 }
 

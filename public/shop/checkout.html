@@ -25,6 +25,11 @@
       <section aria-labelledby="h-cart">
         <h2 id="h-cart">Your cart</h2>
         <ul id="lines" class="plain-list stack"></ul>
+        <div class="code-row">
+          <label class="field" for="code">Discount code <input id="code" maxlength="40" autocomplete="off" autocapitalize="characters"></label>
+          <button type="button" class="btn" id="applyCode">Apply</button>
+        </div>
+        <p id="codeMsg" class="muted" role="status"></p>
         <dl class="kv" id="totals"></dl>
       </section>
 

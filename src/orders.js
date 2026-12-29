@@ -40,6 +40,20 @@ function cleanContact(input, { needAddress }) {
   return { name, phone, email, address, city, district, note: str(input.note, 500) };
 }
 
+/** Check a discount code for an order; returns { id, code, amount } (minor units) or throws a clear message. */
+export function checkDiscount(db, raw, currency, subtotal) {
+  const code = String(raw ?? '').trim();
+  if (!code) return null;
+  const d = db.prepare('SELECT * FROM discount_codes WHERE code = ?').get(code);
+  if (!d || !d.active) throw new HttpError(400, `The code ${code} is not valid`);
+  if (d.ends_at && d.ends_at < new Date().toISOString()) throw new HttpError(400, `The code ${d.code} has expired`);
+  if (d.max_uses != null && d.uses >= d.max_uses) throw new HttpError(400, `The code ${d.code} has been used up`);
+  if (d.kind === 'amount' && currency !== 'NPR') throw new HttpError(400, `The code ${d.code} only works when paying in NPR`);
+  if (d.min_total && currency === 'NPR' && subtotal < d.min_total) throw new HttpError(400, `The code ${d.code} needs an order of at least Rs ${d.min_total / 100}`);
+  const amount = Math.min(subtotal, d.kind === 'percent' ? Math.round((subtotal * Math.min(d.value, 100)) / 100) : d.value);
+  return { id: d.id, code: d.code, amount, kind: d.kind, value: d.value };
+}
+
 /**
  * Create an order and reserve stock in one transaction.
  * Stock is taken immediately so two customers can't buy the last unit;
@@ -98,16 +112,20 @@ export function createOrder({ db, config }, input, { source = 'web', userId = nu
       });
     }
     const shipping = fulfilment === 'delivery' ? toMinor(config.shippingFees?.[currency] ?? 0) : 0;
+    const disc = input.discount_code ? checkDiscount(db, input.discount_code, currency, subtotal) : null;
+    if (disc) db.prepare('UPDATE discount_codes SET uses = uses + 1 WHERE id = ?').run(disc.id);
+    const discount = disc?.amount ?? 0;
     const info = db.prepare(
       `INSERT INTO orders (number, public_token, user_id, source, fulfilment, currency, subtotal, shipping_fee, total,
                            contact_name, contact_phone, contact_email, ship_address, ship_city, ship_district, note, expires_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
-      'TMP-' + crypto.randomUUID(), publicToken, userId, source, fulfilment, currency, subtotal, shipping, subtotal + shipping,
+      'TMP-' + crypto.randomUUID(), publicToken, userId, source, fulfilment, currency, subtotal, shipping, subtotal - discount + shipping,
       c.name, c.phone, c.email, c.address, c.city, c.district, c.note, inMinutes(config.pendingOrderMinutes),
     );
     const orderId = Number(info.lastInsertRowid);
     if (clientRef) db.prepare('UPDATE orders SET client_ref = ? WHERE id = ?').run(clientRef, orderId);
+    if (disc) db.prepare('UPDATE orders SET discount_code = ?, discount = ? WHERE id = ?').run(disc.code, discount, orderId);
     const number = `ORD-${String(orderId).padStart(6, '0')}`;
     db.prepare('UPDATE orders SET number = ? WHERE id = ?').run(number, orderId);
     for (const l of prepared) {

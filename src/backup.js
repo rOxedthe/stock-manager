@@ -18,6 +18,16 @@ export const TABLES = [
 ];
 const columnsOf = (db, t) => db.prepare(`SELECT name FROM pragma_table_info('${t}')`).all().map((r) => r.name);
 
+/** The whole backup as one string (same format as the download), for the automatic second copy. */
+export function buildBackup({ db, photos }) {
+  const lines = [JSON.stringify({ format: FORMAT, version: SCHEMA_VERSION, created_at: new Date().toISOString() })];
+  let rows = 0, n = 0;
+  for (const t of TABLES) for (const row of db.prepare(`SELECT * FROM ${t} ORDER BY rowid`).all()) { lines.push(JSON.stringify({ t, r: row })); rows++; }
+  for (const p of photos.names()) { const buf = photos.get(p); if (buf) { lines.push(JSON.stringify({ p, d: Buffer.from(buf).toString('base64') })); n++; } }
+  lines.push(JSON.stringify({ end: true, rows, photos: n }));
+  return lines.join('\n') + '\n';
+}
+
 export function backupRouter({ db, photos, audit, beforeRestore, onChange }) {
   const r = express.Router();
   r.use(requireAdmin);

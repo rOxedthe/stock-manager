@@ -34,6 +34,7 @@
       <label class="sr-only" for="categoryFilter">Filter by category</label>
       <select id="categoryFilter"><option value="">All</option></select>
     </div>
+    <div id="lowBanner" class="low-banner" hidden></div>
     <div class="list-head">
       <p id="summary" class="muted"></p>
       <button type="button" class="btn hl-filter" id="hlFilter" aria-pressed="false" hidden>Highlighted</button>
@@ -41,6 +42,7 @@
         <a class="btn" data-needs="adjust" href="/receive.html">Receive delivery</a>
         <a class="btn" href="/count.html">Stock count</a>
         <a class="btn" data-needs="edit_items" href="/labels.html">Print labels</a>
+        <button type="button" class="btn" id="bulkBtn" data-needs="edit_items">Bulk edit</button>
         <button type="button" class="btn" id="classesBtn" data-needs="edit_items">Classes</button>
         <button type="button" class="btn" id="importBtn" data-needs="edit_items">Import Excel</button>
       </span>
@@ -138,6 +140,11 @@
         <button type="button" class="btn ghost" id="editBtn" data-needs="edit_items">Edit</button>
       </div>
       <div class="photo-box"><img id="detailPhoto" alt="" hidden><div id="detailNoPhoto" class="photo-placeholder">No photo</div></div>
+      <div class="gallery" id="gallery"></div>
+      <div class="row" data-needs="edit_items">
+        <button type="button" class="btn grow" id="galCamera">Take photo</button>
+        <label class="btn grow">Add photos <input id="galPick" type="file" accept="image/*" multiple hidden></label>
+      </div>
       <h3 id="detailName"></h3>
       <p id="detailMeta" class="muted"></p>
 
@@ -186,6 +193,38 @@
   </section>
 
   <!-- Classes and subclasses -->
+  <section id="bulkSheet" class="sheet" hidden aria-modal="true" role="dialog" aria-labelledby="bulkTitle">
+    <div class="sheet-body">
+      <div class="sheet-head">
+        <button type="button" class="btn ghost" data-close>Close</button>
+        <h2 id="bulkTitle">Bulk edit</h2>
+        <span></span>
+      </div>
+      <p class="muted">Changes every ticked item at once. To pick a group, close this, filter the list (class or search), then open Bulk edit again.</p>
+      <label class="field">Change
+        <select id="bulkAction">
+          <option value="price_percent">Raise or lower price by %</option>
+          <option value="price_set">Set price (NPR)</option>
+          <option value="move">Move to class / subclass</option>
+          <option value="reorder_level">Set low stock level</option>
+          <option value="online_on">Show in the online shop</option>
+          <option value="online_off">Hide from the online shop</option>
+          <option value="cost_set" class="admin-only">Set cost price (NPR)</option>
+        </select></label>
+      <div class="row" id="bulkValueRow">
+        <label class="field grow" id="bulkValueLabel">Percent (use -10 to lower) <input id="bulkValue" type="number" step="any" inputmode="decimal"></label>
+      </div>
+      <div class="row" id="bulkMoveRow" hidden>
+        <label class="field grow">Class <span class="ac-wrap"><input id="bulkClass" maxlength="80"></span></label>
+        <label class="field grow">Subclass <span class="ac-wrap"><input id="bulkSub" maxlength="80"></span></label>
+      </div>
+      <div class="row between flush"><strong id="bulkCount"></strong><span><button type="button" class="btn ghost" id="bulkAll">Tick all</button><button type="button" class="btn ghost" id="bulkNone">Untick all</button></span></div>
+      <ul id="bulkList" class="lb-list"></ul>
+      <p id="bulkError" class="error" role="alert" hidden></p>
+      <button type="button" class="btn primary block" id="bulkApply">Apply to ticked items</button>
+    </div>
+  </section>
+
   <section id="classesSheet" class="sheet" hidden aria-modal="true" role="dialog" aria-labelledby="classesTitle">
     <div class="sheet-body">
       <div class="sheet-head">

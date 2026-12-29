@@ -21,11 +21,12 @@ export function permsOf(user) {
 export function permFor(method, path) {
   const p = path.replace(/\/+$/, '');
   const write = method !== 'GET' && method !== 'HEAD';
-  if (p.startsWith('/reports') || p.startsWith('/insights')) return 'reports';
+  if (/^\/(reports|store\/insights|store\/export|activity)(\/|$)/.test(p)) return 'reports';
   if (/^\/(orders|shipments)(\/|$)/.test(p)) return 'orders';
   if (/^\/payments\/\d+\/confirm$/.test(p)) return 'orders';
   if (!write) return null;
   if (/^\/items\/\d+\/highlight$/.test(p)) return null; // anyone may highlight
+  if (/^\/items\/\d+\/photos(\/|$)/.test(p)) return 'edit_items';
   if (method === 'DELETE' && /^\/(items|products|classes)\//.test(p)) return 'delete';
   if (/^\/items\/\d+\/adjust$/.test(p)) return 'adjust';
   if (/^\/store\/(deliveries|counts\/\d+\/apply)$/.test(p)) return 'adjust';

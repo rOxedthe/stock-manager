@@ -6,7 +6,7 @@ const kpi = (label, value, sub, cls = '') => el('div', { className: `kpi ${cls}`
 const pct = (profit, revenue) => (revenue > 0 ? `${Math.round((profit / revenue) * 100)}%` : '-');
 
 async function load() {
-  const days = Number(document.querySelector('.range button[aria-pressed="true"]')?.dataset.days) || 30;
+  const days = Number(document.querySelector('.range button[data-days][aria-pressed="true"]')?.dataset.days) || 30;
   let p;
   try { p = await api(`/api/store/profit?days=${days}`); } catch { return; } // staff: section stays hidden
   const t = p.total;
@@ -26,6 +26,6 @@ async function load() {
     el('td', { textContent: rs(c.cost) }), el('td', { textContent: rs(c.profit) }), el('td', { textContent: pct(c.profit, c.revenue) })))
     : [el('tr', {}, el('td', { colSpan: 6, className: 'muted', textContent: 'No sales in this period yet.' }))]));
 }
-document.querySelectorAll('.range button').forEach((b) => b.addEventListener('click', () => setTimeout(load, 0)));
+document.querySelectorAll('.range button[data-days]').forEach((b) => b.addEventListener('click', () => setTimeout(load, 0)));
 window.addEventListener('live-change', load);
 load();

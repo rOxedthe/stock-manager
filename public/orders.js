@@ -100,7 +100,8 @@ function render() {
     el('ul', { className: 'plain-list' }, o.items.map((i) => el('li', {},
       el('span', { textContent: `${i.quantity} × ${i.name}${i.variant ? ` (${i.variant})` : ''}` }),
       el('span', { textContent: money(i.line_total, o.currency) })))),
-    dl([['Subtotal', money(o.subtotal, o.currency)], ['Delivery', money(o.shipping_fee, o.currency)], ['Total', money(o.total, o.currency)]])));
+    el('a', { className: 'btn', href: `/invoice.html?order=${o.id}`, textContent: 'Invoice (PDF)' }),
+    dl([['Subtotal', money(o.subtotal, o.currency)], ...(o.discount ? [[`Discount${o.discount_code ? ` (${o.discount_code})` : ''}`, '- ' + money(o.discount, o.currency)]] : []), ['Delivery', money(o.shipping_fee, o.currency)], ['Total', money(o.total, o.currency)]])));
 
   const payRows = o.payments.map((p) => {
     const row = el('li', {}, el('span', { textContent: `${pretty(p.provider)} · ${pretty(p.status)}${p.provider_ref ? ` · ref ${p.provider_ref}` : ''}` }));
@@ -166,3 +167,4 @@ function render() {
 
 window.addEventListener('live-change', () => loadList());
 loadList();
+if (/^#\d+$/.test(location.hash)) openDetail(Number(location.hash.slice(1)));

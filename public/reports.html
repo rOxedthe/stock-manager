@@ -36,12 +36,22 @@
       </div>
       <span class="row flush">
         <a class="btn admin-only-inline" href="/activity.html">Activity</a>
+        <a class="btn" href="/customers.html">Customers</a>
         <a class="btn" href="/api/reports/export/items.csv">Download stock (Excel)</a>
         <a class="btn" href="/api/reports/export/orders.csv">Download orders (Excel)</a>
         <span id="updated" class="muted"></span>
       </span>
     </div>
     <div id="dashKpis" class="kpis"></div>
+    <section class="chart-card" id="reorder" aria-labelledby="h-reorder">
+      <div class="chart-head"><h3 id="h-reorder">Reorder list</h3><span class="muted" id="reorderInfo"></span></div>
+      <div class="table-wrap"><table class="import-table"><thead><tr><th>Item</th><th>In stock</th><th>Low at</th><th>Order</th><th>Last supplier</th></tr></thead><tbody id="reorderRows"></tbody></table></div>
+      <div class="row wrap">
+        <a class="btn" id="reorderWhats" target="_blank" rel="noopener">Send list on WhatsApp</a>
+        <button type="button" class="btn" id="reorderCopy">Copy list</button>
+        <button type="button" class="btn primary" id="reorderReceive" data-needs="adjust">Start a delivery with these</button>
+      </div>
+    </section>
     <section class="chart-card admin-only profit" aria-labelledby="h-profit">
       <div class="chart-head"><h3 id="h-profit">Profit</h3><span class="muted">admins only · shop and online sales, NPR</span></div>
       <div id="profitKpis" class="kpis"></div>
@@ -82,11 +92,27 @@
     <section aria-labelledby="h-issues"><h2 id="h-issues">Problems and errors</h2><div id="issues"></div></section>
     <section aria-labelledby="h-ai" id="aiSection" hidden><h2 id="h-ai">AI usage</h2><div id="ai"></div></section>
     <section aria-labelledby="h-audit" id="auditSection" hidden><h2 id="h-audit">Activity log</h2><div id="audit"></div></section>
+      <section class="chart-card ins" aria-labelledby="h-ins">
+      <div class="chart-head"><h3 id="h-ins">What sells</h3><span class="muted">shop and online, after returns</span></div>
+      <div class="ins-grid">
+        <div><h4>Best sellers</h4><table class="import-table"><thead><tr><th>Item</th><th>Sold</th><th>Sales</th></tr></thead><tbody id="insBest"></tbody></table></div>
+        <div><h4>Slowest (still in stock)</h4><table class="import-table"><thead><tr><th>Item</th><th>Sold</th><th>In stock</th></tr></thead><tbody id="insWorst"></tbody></table></div>
+      </div>
+      <div class="row between wrap"><h4>Dead stock: nothing sold for</h4>
+        <div class="range" role="group" aria-label="Dead stock days"><button type="button" data-dead="30" aria-pressed="false">30 days</button><button type="button" data-dead="60" aria-pressed="true">60 days</button><button type="button" data-dead="90" aria-pressed="false">90 days</button></div></div>
+      <p class="muted" id="deadInfo"></p>
+      <div class="table-wrap"><table class="import-table"><thead><tr><th>Item</th><th>In stock</th><th>Last sold</th><th>Worth (price)</th><th class="admin-only-cell">Worth (cost)</th></tr></thead><tbody id="insDead"></tbody></table></div>
+      <h4>Shop sales by staff</h4>
+      <div class="table-wrap"><table class="import-table"><thead><tr><th>Who</th><th>Sales</th><th>Total</th><th>Discounts given</th></tr></thead><tbody id="insStaff"></tbody></table></div>
+      <h4>Monthly report for accounts</h4>
+      <form class="row wrap" id="monthForm"><label class="field">Month <input type="month" id="month" required></label><button class="btn" type="submit">Download (Excel)</button></form>
+    </section>
   </main>
   <script type="module" src="/nav.js"></script>
   <script type="module" src="/reports.js"></script>
   <script type="module" src="/dashboard.js"></script>
   <script type="module" src="/profit.js"></script>
+  <script type="module" src="/insights.js"></script>
   <script type="module" src="/install.js"></script>
 </body>
 </html>

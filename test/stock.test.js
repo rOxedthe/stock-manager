@@ -229,3 +229,26 @@ test('classes and subclasses: create, used by items, filter, rename everywhere, 
   assert.equal((await staff.get('/api/products')).data.some((p) => p.id === it.product_id), false, 'empty product removed');
   assert.equal((await staff.del(`/api/classes/${clothing.id}`)).status, 200);
 });
+
+test('extra photos: add up to 10, make main, remove; files cleaned when the item goes', async () => {
+  const { PNG } = await import('./helpers.js');
+  const s = await t.login('staff');
+  const it = await seedItem(s, { name: 'Gallery tee', quantity: 1 });
+  const up = async () => { const fd = new FormData(); fd.append('photo', new Blob([PNG], { type: 'image/png' }), 'p.png'); return s.raw('POST', `/api/items/${it.id}/photos`, fd); };
+  assert.equal((await up()).status, 201); // becomes the main photo
+  assert.equal((await up()).status, 201);
+  assert.equal((await up()).status, 201);
+  let d = (await s.get(`/api/items/${it.id}`)).data;
+  assert.ok(d.photo_url); assert.equal(d.photos.length, 2);
+  const oldMain = d.photo_url;
+  assert.equal((await s.post(`/api/items/${it.id}/photos/${d.photos[0].id}/main`, {})).status, 200);
+  d = (await s.get(`/api/items/${it.id}`)).data;
+  assert.notEqual(d.photo_url, oldMain); assert.ok(d.photos.some((p) => p.url === oldMain));
+  assert.equal((await s.del(`/api/items/${it.id}/photos/${d.photos[1].id}`)).status, 204);
+  d = (await s.get(`/api/items/${it.id}`)).data;
+  assert.equal(d.photos.length, 1);
+  const extra = d.photos[0].url;
+  assert.equal((await s.get(extra)).status, 200);
+  assert.equal((await s.del(`/api/items/${it.id}`)).status, 204);
+  assert.equal((await s.get(extra)).status, 404, 'extra photo file removed with the item');
+});

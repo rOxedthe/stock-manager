@@ -67,6 +67,38 @@
       </div>
     </section>
 
+    <section id="settingsSection" class="admin-only" aria-labelledby="h-alerts">
+      <h2 id="h-alerts">Daily low-stock alert (Telegram)</h2>
+      <div class="card-form">
+        <p class="muted">Every morning, the list of items that are out or low is sent to your Telegram. Free. Set up once:
+          1) in Telegram open <strong>@BotFather</strong>, send <code>/newbot</code>, copy the code it gives you;
+          2) send any message to your new bot, then open <strong>@userinfobot</strong> to get your chat number.
+          For a group: add the bot to the group, and use the group's number (starts with -).</p>
+        <div class="row wrap">
+          <label class="field grow">Bot code <input id="tgToken" autocomplete="off" placeholder="123456:ABC..."></label>
+          <label class="field grow">Chat number <input id="tgChat" autocomplete="off" inputmode="numeric" placeholder="e.g. 987654321"></label>
+          <label class="field">Send at <select id="alertHour"></select></label>
+        </div>
+        <label class="check"><input type="checkbox" id="alertsOn"> Send the alert every day</label>
+        <div class="row"><button type="button" class="btn primary grow" id="saveAlerts">Save</button><button type="button" class="btn grow" id="testAlert">Send a test now</button></div>
+        <p id="alertStatus" class="muted" role="status"></p>
+      </div>
+
+      <h2>Second backup (Supabase)</h2>
+      <div class="card-form">
+        <p class="muted">A full copy (stock, sales, photos) is also saved every night to your own Supabase storage, so the data exists in two places.
+          In Supabase: create a free project, make a Storage bucket called <strong>ronin-backups</strong> (private), then copy the project URL and the <strong>service_role</strong> key from Project Settings, API.</p>
+        <div class="row wrap">
+          <label class="field grow">Project URL <input id="sbUrl" autocomplete="off" placeholder="https://xxxx.supabase.co"></label>
+          <label class="field grow">service_role key <input id="sbKey" autocomplete="off" type="password"></label>
+          <label class="field">Bucket <input id="sbBucket" autocomplete="off" placeholder="ronin-backups"></label>
+        </div>
+        <label class="check"><input type="checkbox" id="sbOn"> Back up to Supabase every night</label>
+        <div class="row"><button type="button" class="btn primary grow" id="saveSb">Save</button><button type="button" class="btn grow" id="sbNow">Back up now</button></div>
+        <p id="sbStatus" class="muted" role="status"></p>
+      </div>
+    </section>
+
     <section aria-labelledby="h-me">
       <h2 id="h-me">My password</h2>
       <form id="pwForm" class="card-form" novalidate>
@@ -81,6 +113,7 @@
   </main>
   <script type="module" src="/nav.js"></script>
   <script type="module" src="/team.js"></script>
+  <script type="module" src="/settings.js"></script>
   <script type="module" src="/backup.js"></script>
   <script type="module" src="/install.js"></script>
 </body>

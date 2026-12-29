@@ -68,7 +68,7 @@
 
     <section class="panel" aria-labelledby="h-today">
       <div class="row between flush wrap"><h2 id="h-today">Today</h2><span id="daySummary" class="muted"></span></div>
-      <div class="row flush"><input id="findSale" type="search" class="grow" placeholder="Find an older receipt: number (e.g. 12) or customer, then Enter" autocomplete="off"></div>
+      <div class="row flush"><a class="btn" href="/customers.html">Customers</a><input id="findSale" type="search" class="grow" placeholder="Find an older receipt: number (e.g. 12) or customer, then Enter" autocomplete="off"></div>
       <ul id="todaySales" class="sales-list"></ul>
       <h3>Close the day</h3>
       <p class="muted">Count the cash in the drawer. The app compares it with today's cash sales minus cash refunds.</p>
@@ -93,6 +93,7 @@
       <div class="row no-print">
         <button type="button" class="btn grow" id="printReceipt">Print receipt</button>
         <a class="btn grow" id="whatsReceipt" target="_blank" rel="noopener">Send on WhatsApp</a>
+        <a class="btn grow" id="invoiceBtn">Invoice (PDF)</a>
       </div>
       <button type="button" class="btn block no-print" id="returnBtn" hidden>Return or exchange items</button>
       <div id="returnBox" class="return-box no-print" hidden>
