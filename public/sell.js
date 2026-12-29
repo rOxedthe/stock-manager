@@ -8,8 +8,31 @@ const cart = []; // { item, qty, price }
 let items = [], pay = 'cash', ref = newRef(), lastSale = null;
 $('#signOut')?.addEventListener('click', signOut);
 
+// The open sale is kept on this device, so a reload or a locked phone does not lose it.
+const DRAFT = 'sell-draft';
+let restored = false;
+function saveDraft() {
+  if (!restored) return;
+  try { localStorage.setItem(DRAFT, JSON.stringify({ ref, cart: cart.map((l) => ({ id: l.item.id, qty: l.qty, price: l.price })) })); } catch { /* storage full or private mode */ }
+}
 async function loadItems() {
-  try { items = await api('/api/items'); renderResults(); } catch (e) { toast(e.message); }
+  try {
+    items = await api('/api/items');
+    for (const l of cart) { const fresh = items.find((i) => i.id === l.item.id); if (fresh) l.item = fresh; } // latest stock numbers
+    if (!restored) {
+      restored = true;
+      try {
+        const d = JSON.parse(localStorage.getItem(DRAFT) || 'null');
+        if (d?.cart?.length) {
+          ref = d.ref || ref; // same sale reference: if it was already sent, it is not saved twice
+          for (const x of d.cart) { const it = items.find((i) => i.id === x.id); if (it) cart.push({ item: it, qty: x.qty, price: x.price }); }
+          if (cart.length) toast('Your unfinished sale is back');
+        }
+      } catch { /* ignore a damaged draft */ }
+      renderCart();
+    }
+    renderResults();
+  } catch (e) { toast(e.message); }
 }
 function renderResults() {
   const q = $('#sellSearch').value.trim().toLowerCase();
@@ -39,6 +62,7 @@ function totals() {
   return { sub, disc, total: sub - disc };
 }
 function renderCart() {
+  saveDraft();
   $('#cart').replaceChildren(...cart.map((l, idx) => {
     const minus = el('button', { type: 'button', className: 'btn ghost qty-btn', textContent: '-', ariaLabel: 'One less' });
     const plus = el('button', { type: 'button', className: 'btn ghost qty-btn', textContent: '+', ariaLabel: 'One more' });
@@ -187,6 +211,7 @@ $('#closeForm').addEventListener('submit', async (e) => {
 });
 
 $('#sellJump').addEventListener('click', () => $('#h-cart').scrollIntoView({ behavior: 'smooth' }));
+window.addEventListener('live-change', () => { loadItems(); loadDay(); });
 loadItems(); loadDay(); renderCart();
 
 // ---- Returns / exchanges (from a receipt) ----

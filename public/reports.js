@@ -84,4 +84,6 @@ async function loadAdminOnly() {
   }
 }
 
-Promise.all([loadSales(), loadStock(), loadCod(), loadIssues(), loadAdminOnly()]).catch((e) => toast(e.message));
+const loadReports = () => Promise.all([loadSales(), loadStock(), loadCod(), loadIssues(), loadAdminOnly()]);
+window.addEventListener('live-change', () => loadReports().catch(() => {}));
+loadReports().catch((e) => toast(e.message));

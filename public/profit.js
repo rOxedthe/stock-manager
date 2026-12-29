@@ -27,4 +27,5 @@ async function load() {
     : [el('tr', {}, el('td', { colSpan: 6, className: 'muted', textContent: 'No sales in this period yet.' }))]));
 }
 document.querySelectorAll('.range button').forEach((b) => b.addEventListener('click', () => setTimeout(load, 0)));
+window.addEventListener('live-change', load);
 load();

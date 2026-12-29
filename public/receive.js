@@ -14,6 +14,9 @@ async function load() {
   try {
     [items, suppliers] = await Promise.all([api('/api/items'), api('/api/store/suppliers')]);
     items.sort((a, b) => a.name.localeCompare(b.name));
+    for (const l of lines) { const fresh = items.find((i) => i.id === l.item.id); if (fresh) l.item = fresh; }
+    if (!restored) restoreDraft();
+    render();
     loadPast(); renderSuppliers();
   } catch (e) { toast(e.message); }
 }
@@ -23,13 +26,35 @@ function add(item) {
   render();
   $('#rvSearch').value = ''; $('#rvResults').hidden = true;
 }
+const DRAFT = 'delivery-draft';
+let restored = false;
+function saveDraft() {
+  if (!restored) return;
+  try {
+    localStorage.setItem(DRAFT, JSON.stringify({ ref, supplier: $('#rvSupplier').value, phone: $('#rvPhone').value, invoice: $('#rvInvoice').value, note: $('#rvNote').value,
+      lines: lines.map((l) => ({ id: l.item.id, qty: l.qty, cost: l.cost })) }));
+  } catch { /* storage full */ }
+}
+function restoreDraft() {
+  restored = true;
+  try {
+    const d = JSON.parse(localStorage.getItem(DRAFT) || 'null');
+    if (!d) return;
+    ref = d.ref || ref;
+    $('#rvSupplier').value = d.supplier || ''; $('#rvPhone').value = d.phone || ''; $('#rvInvoice').value = d.invoice || ''; $('#rvNote').value = d.note || '';
+    for (const x of d.lines || []) { const it = items.find((i) => i.id === x.id); if (it) lines.push({ item: it, qty: x.qty, cost: x.cost }); }
+    if (lines.length) toast('Your unfinished delivery is back');
+  } catch { /* ignore */ }
+}
+['#rvSupplier', '#rvPhone', '#rvInvoice', '#rvNote'].forEach((s) => $(s).addEventListener('input', () => saveDraft()));
 function render() {
+  saveDraft();
   $('#rvLines').replaceChildren(...lines.map((l, idx) => {
     const q = el('input', { type: 'number', min: 1, step: 1, value: l.qty, inputMode: 'numeric', ariaLabel: `Received ${label(l.item)}`, className: 'rv-n' });
     const c = el('input', { type: 'number', min: 0, step: 0.01, value: l.cost, inputMode: 'decimal', ariaLabel: `Cost each ${label(l.item)}`, className: 'rv-n', placeholder: 'Rs' });
     const x = el('button', { type: 'button', className: 'btn ghost', textContent: 'Remove' });
-    q.addEventListener('input', () => { l.qty = Number(q.value) || 0; total(); });
-    c.addEventListener('input', () => { l.cost = c.value; total(); });
+    q.addEventListener('input', () => { l.qty = Number(q.value) || 0; total(); saveDraft(); });
+    c.addEventListener('input', () => { l.cost = c.value; total(); saveDraft(); });
     x.addEventListener('click', () => { lines.splice(idx, 1); render(); });
     return el('tr', {}, el('td', { textContent: label(l.item) }), el('td', { textContent: l.item.quantity }), el('td', {}, q),
       el('td', { className: 'admin-only-cell' }, c), el('td', {}, x));
@@ -108,4 +133,5 @@ function renderSuppliers() {
     el('strong', { textContent: s.name }), `${s.phone ? ` · ${s.phone}` : ''} · ${s.deliveries} deliver${s.deliveries === 1 ? 'y' : 'ies'}${s.last_delivery ? `, last ${new Date(s.last_delivery).toLocaleDateString()}` : ''}`))
     : [el('li', { className: 'muted', textContent: 'Suppliers appear here after their first delivery.' })]));
 }
-load(); render();
+window.addEventListener('live-change', load);
+load();

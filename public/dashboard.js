@@ -209,10 +209,8 @@ document.querySelectorAll('.range button').forEach((b) => b.addEventListener('cl
 // Live updates over Server-Sent Events.
 let timer;
 function connect() {
-  const es = new EventSource('/api/events');
-  es.onopen = () => { $('#live').className = 'live'; $('#live').textContent = 'Live'; };
-  es.onerror = () => { $('#live').className = 'live off'; $('#live').textContent = 'Reconnecting…'; };
-  es.addEventListener('change', () => { clearTimeout(timer); timer = setTimeout(load, 300); });
+  window.addEventListener('live-status', (e) => { $('#live').className = e.detail ? 'live' : 'live off'; $('#live').textContent = e.detail ? 'Live' : 'Reconnecting'; });
+  window.addEventListener('live-change', () => { clearTimeout(timer); timer = setTimeout(load, 100); });
 }
 
 let rt;

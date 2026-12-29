@@ -71,4 +71,5 @@ $('#lbPrint').addEventListener('click', async () => {
   render();
   setTimeout(() => window.print(), 100);
 });
+window.addEventListener('live-change', () => { api('/api/items').then((x) => { items = x.sort((a, b) => a.name.localeCompare(b.name) || variant(a).localeCompare(variant(b))); render(); }).catch(() => {}); });
 load().catch((e) => toast(e.message));
