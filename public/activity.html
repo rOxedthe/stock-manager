@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111827">
+  <title>Activity - Stock Manager</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Ronin Stock">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="topbar">
+    <h1>Activity</h1>
+    <nav aria-label="Main" class="nav"><button type="button" class="btn ghost" id="signOut">Sign out</button></nav>
+  </header>
+  <main id="main" class="wide">
+    <section class="panel">
+      <p class="muted">Everything anyone did, newest first. Only admins can see this page.</p>
+      <div class="row wrap">
+        <label class="field grow">Show
+          <select id="acType"><option value="">Everything</option><option value="sales">Sales and day close</option><option value="stock">Stock changes, counts, deliveries</option>
+            <option value="items">Items, prices, classes</option><option value="orders">Online orders</option><option value="people">Logins and people</option><option value="backup">Backups and downloads</option></select></label>
+        <label class="field grow">Person <select id="acUser"><option value="">Everyone</option></select></label>
+        <label class="field grow">Day <input id="acDay" type="date"></label>
+      </div>
+      <label class="check"><input type="checkbox" id="acImportant"> Only deletes, cancels and restores</label>
+      <ul id="acList" class="ac-log"></ul>
+      <button type="button" class="btn block" id="acMore" hidden>Show older</button>
+    </section>
+  </main>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script type="module" src="/nav.js"></script>
+  <script type="module" src="/activity.js"></script>
+  <script type="module" src="/install.js"></script>
+</body>
+</html>

@@ -105,6 +105,8 @@ export async function startApp({ env = {}, overrides = {}, fetchFn } = {}) {
     customer: { email: 'cust@test.local', password: 'cust-pass-1', role: 'customer' },
   };
   for (const a of Object.values(accounts)) await createUser(db, { ...a, name: a.role });
+  // The shared test staff login may do everything; permission limits are tested separately.
+  db.prepare("UPDATE users SET perms = ? WHERE email = 'staff@test.local'").run(JSON.stringify({ delete: true }));
 
   async function login(who) {
     const c = makeClient(base);

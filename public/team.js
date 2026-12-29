@@ -42,11 +42,21 @@ function row(u) {
     act({ active: !u.active }, u.active ? 'Disabled' : 'Enabled');
   });
 
+  // Permission switches for staff (admins can always do everything).
+  const LABELS = { sell: 'Sell and returns', adjust: 'Change stock', edit_items: 'Add / edit items', delete: 'Delete', orders: 'Orders', reports: 'Dashboard' };
+  const perms = u.role === 'staff' ? el('div', { className: 'perm-box' }, el('strong', { textContent: 'Can:' }),
+    ...Object.entries(LABELS).map(([k, label]) => {
+      const box = el('input', { type: 'checkbox', checked: !!u.perms?.[k] });
+      box.addEventListener('change', () => act({ perms: { ...u.perms, [k]: box.checked } }, `${u.name || u.username}: ${label} ${box.checked ? 'allowed' : 'not allowed'}`));
+      return el('label', {}, box, label);
+    })) : el('div', { className: 'perm-box muted', textContent: 'Admin: can do everything' });
+
   return el('li', { className: 'person' + (u.active ? '' : ' dim') },
     el('div', { className: 'avatar', textContent: (u.name || u.username || '?').slice(0, 1).toUpperCase() }),
     el('div', { className: 'grow' },
       el('strong', { textContent: u.name || u.username }),
-      el('div', { className: 'muted', textContent: `@${u.username || u.email}${self ? ' (you)' : ''}${u.active ? '' : ' · disabled'} · added ${when(u.created_at)}` })),
+      el('div', { className: 'muted', textContent: `@${u.username || u.email}${self ? ' (you)' : ''}${u.active ? '' : ' · disabled'} · added ${when(u.created_at)}` }),
+      perms),
     el('div', { className: 'person-actions' }, role, setPw, rename, self ? null : toggle));
 }
 

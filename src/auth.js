@@ -1,3 +1,4 @@
+import { permsOf, PERMS } from './perms.js';
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
 import express from 'express';
@@ -42,7 +43,7 @@ const PLACEHOLDER_DOMAIN = '@staff.invalid';
 export function publicUser(u) {
   return u && {
     id: u.id, username: u.username ?? null, email: String(u.email).endsWith(PLACEHOLDER_DOMAIN) ? '' : u.email,
-    name: u.name, phone: u.phone, role: u.role, active: !!u.active,
+    name: u.name, phone: u.phone, role: u.role, active: !!u.active, perms: permsOf(u),
   };
 }
 
@@ -216,6 +217,10 @@ export function usersRouter({ db, audit }) {
     const user = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
     if (!user) throw new HttpError(404, 'User not found');
     const sets = [], vals = [];
+    if (req.body?.perms !== undefined) {
+      const p = req.body.perms && typeof req.body.perms === 'object' ? req.body.perms : {};
+      sets.push('perms = ?'); vals.push(JSON.stringify(Object.fromEntries(Object.keys(PERMS).filter((k) => typeof p[k] === 'boolean').map((k) => [k, p[k]]))));
+    }
     if (req.body?.role !== undefined) {
       if (!['admin', 'staff', 'customer'].includes(req.body.role)) throw new HttpError(400, 'Invalid role');
       sets.push('role = ?'); vals.push(req.body.role);
@@ -242,7 +247,7 @@ export function usersRouter({ db, audit }) {
     if (req.body?.active === false || req.body?.password !== undefined || req.body?.role !== undefined) {
       db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
     }
-    audit(req, 'user.update', 'user', id, { fields: Object.keys(req.body ?? {}).filter((k) => k !== 'password') });
+    audit(req, 'user.update', 'user', id, { fields: Object.keys(req.body ?? {}) });
     res.json(publicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(id)));
   }));
 

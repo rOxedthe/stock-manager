@@ -12,11 +12,11 @@ const ICONS = {
 const svg = (name) => `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
 
 const LINKS = [
-  ['stock', '/', 'Stock'],
-  ['sell', '/sell.html', 'Sell'],
-  ['orders', '/orders.html', 'Orders'],
-  ['reports', '/reports.html', 'Dashboard'],
-  ['team', '/team.html', 'Team'],
+  ['stock', '/', 'Stock', ''],
+  ['sell', '/sell.html', 'Sell', 'sell'],
+  ['orders', '/orders.html', 'Orders', 'orders'],
+  ['reports', '/reports.html', 'Dashboard', 'reports'],
+  ['team', '/team.html', 'Team', ''],
 ];
 
 const here = location.pathname === '/index.html' ? '/' : location.pathname;
@@ -27,7 +27,7 @@ side.className = 'sidebar';
 side.innerHTML = `
   <a class="brand" href="/"><span class="brand-mark">R</span><span><strong>Ronin</strong><small>Stock Manager</small></span></a>
   <nav class="side-nav" aria-label="Main">
-    ${LINKS.map(([k, href, label]) => `<a href="${href}" ${href === here ? 'aria-current="page"' : ''}>${svg(k)}<span>${label}</span></a>`).join('')}
+    ${LINKS.map(([k, href, label, need]) => `<a href="${href}" ${need ? `data-needs="${need}"` : ''} ${href === here ? 'aria-current="page"' : ''}>${svg(k)}<span>${label}</span></a>`).join('')}
     <a href="/shop/" target="_blank" rel="noopener">${svg('shop')}<span>Open shop</span></a>
   </nav>
   <div class="side-foot"><div class="me" id="navMe"></div></div>`;
@@ -35,7 +35,7 @@ side.innerHTML = `
 const tabs = document.createElement('nav');
 tabs.className = 'tabbar';
 tabs.setAttribute('aria-label', 'Main');
-tabs.innerHTML = LINKS.map(([k, href, label]) => `<a href="${href}" ${href === here ? 'aria-current="page"' : ''}>${svg(k)}<span>${label}</span></a>`).join('');
+tabs.innerHTML = LINKS.map(([k, href, label, need]) => `<a href="${href}" ${need ? `data-needs="${need}"` : ''} ${href === here ? 'aria-current="page"' : ''}>${svg(k)}<span>${label}</span></a>`).join('');
 
 document.body.prepend(side);
 document.body.append(tabs);
@@ -60,6 +60,8 @@ if (header) {
 fetch('/api/auth/me').then((r) => r.json()).then(({ user }) => {
   if (!user) return;
   document.body.dataset.role = user.role; // shows admin-only parts
+  // Hide what this person may not do (the server refuses it anyway).
+  for (const [k, ok] of Object.entries(user.perms ?? {})) document.body.classList.toggle(`no-${k}`, !ok);
   const me = document.getElementById('navMe');
   const name = user.name || user.username || user.email;
   me.innerHTML = '';
