@@ -144,3 +144,15 @@ test('insights, monthly report, reorder list, bulk edit', async () => {
   assert.ok((await staff.get('/api/classes')).data.some((c) => c.name === 'Moved' && c.children.some((s) => s.name === 'Sub')));
   assert.equal((await staff.post('/api/items/bulk', { ids: [a.id], action: 'cost_set', value: 5 })).status, 403);
 });
+
+test('customers: shop and online purchases grouped by phone, with history', async () => {
+  const it = await seedItem(staff, { name: 'Cust tee', quantity: 20, prices: { NPR: 1000 } });
+  await staff.post('/api/store/sales', { items: [{ item_id: it.id, quantity: 1 }], payment: 'cash', customer: 'Sita Rai 9800000001' });
+  await staff.post('/api/store/sales', { items: [{ item_id: it.id, quantity: 2 }], payment: 'qr', customer: '980-000-0001' });
+  const list = (await staff.get('/api/store/customers?q=sita')).data;
+  assert.equal(list.length, 1);
+  assert.deepEqual([list[0].name, list[0].visits, list[0].spent], ['Sita Rai', 2, 3000]);
+  const one = (await staff.get(`/api/store/customers/${list[0].key}`)).data;
+  assert.equal(one.purchases.length, 2);
+  assert.equal(one.purchases[0].items[0].name, 'Cust tee');
+});

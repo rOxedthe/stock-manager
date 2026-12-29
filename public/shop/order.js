@@ -43,6 +43,7 @@ function render({ order: o, methods }) {
   $('#items').replaceChildren(...o.items.map((i) => el('li', {}, el('span', { textContent: `${i.quantity} × ${i.name}${i.variant ? ` (${i.variant})` : ''}` }), el('span', { textContent: money(i.line_total, o.currency) }))));
   $('#totals').replaceChildren(
     el('dt', { textContent: 'Subtotal' }), el('dd', { textContent: money(o.subtotal, o.currency) }),
+    ...(o.discount ? [el('dt', { textContent: `Discount${o.discount_code ? ` (${o.discount_code})` : ''}` }), el('dd', { textContent: '- ' + money(o.discount, o.currency) })] : []),
     el('dt', { textContent: 'Delivery' }), el('dd', { textContent: o.shipping_fee ? money(o.shipping_fee, o.currency) : 'Free' }),
     el('dt', { textContent: 'Total' }), el('dd', {}, el('strong', { textContent: money(o.total, o.currency) })));
 

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111827">
+  <title>Customers - Stock Manager</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Ronin Stock">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="topbar">
+    <h1>Customers</h1>
+    <nav aria-label="Main" class="nav"><button type="button" class="btn ghost" id="signOut">Sign out</button></nav>
+  </header>
+  <main id="main" class="wide">
+    <section class="panel">
+      <p class="muted">Everyone who bought from you: from the Customer box on shop sales (type a name and phone there) and from online orders. The same phone number is the same customer.</p>
+      <input id="cuSearch" type="search" placeholder="Search name, phone or email" autocomplete="off">
+      <div class="table-wrap"><table class="import-table cu-table"><thead><tr><th>Customer</th><th>Phone</th><th>Visits</th><th>Spent</th><th>Last bought</th></tr></thead><tbody id="cuRows"></tbody></table></div>
+    </section>
+  </main>
+  <section id="cuSheet" class="sheet" hidden aria-modal="true" role="dialog" aria-labelledby="cuTitle">
+    <div class="sheet-body">
+      <div class="sheet-head"><button type="button" class="btn ghost" data-close>Back</button><h2 id="cuTitle">Customer</h2><span></span></div>
+      <p id="cuInfo"></p>
+      <div class="row"><a class="btn grow" id="cuCall">Call</a><a class="btn grow" id="cuWhats" target="_blank" rel="noopener">WhatsApp</a></div>
+      <ul id="cuBuys" class="sales-list"></ul>
+    </div>
+  </section>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script type="module" src="/nav.js"></script>
+  <script type="module" src="/customers.js"></script>
+  <script type="module" src="/install.js"></script>
+</body>
+</html>

@@ -507,6 +507,7 @@ $('#addBtn').addEventListener('click', () => openForm());
 function renderDetail(item) {
   state.current = item;
   renderHighlight(item);
+  renderGallery(item);
   $('#detailName').textContent = item.name;
   const priceText = Object.entries(item.prices ?? {}).map(([c, v]) => `${c} ${v}`).join(', ');
   $('#detailMeta').textContent = [meta(item), item.sku && `SKU ${item.sku}`, item.barcode && `Barcode ${item.barcode}`,
@@ -617,6 +618,41 @@ $('#bulkApply').addEventListener('click', async () => {
     toast(`Done: ${r.changed} items changed`);
     closeSheet($('#bulkSheet')); loadItems(); loadCategories();
   } catch (e) { showError($('#bulkError'), e.message); }
+});
+
+// ---------- extra photos ----------
+function renderGallery(item) {
+  const all = [...(item.photo_url ? [{ id: null, url: item.photo_url }] : []), ...(item.photos ?? [])];
+  $('#gallery').hidden = all.length < 2 && !(item.photos ?? []).length;
+  $('#gallery').replaceChildren(...all.map((p) => {
+    const img = el('button', { type: 'button', className: 'gal-thumb' + (p.id === null ? ' main' : ''), ariaLabel: p.id === null ? 'Main photo' : 'Show this photo' });
+    img.style.backgroundImage = `url("${p.url}")`;
+    img.addEventListener('click', () => { $('#detailPhoto').src = p.url; $('#detailPhoto').hidden = false; $('#detailNoPhoto').hidden = true; });
+    const tools = p.id === null ? el('small', { className: 'muted', textContent: 'Main' }) : el('span', { className: 'gal-tools', dataset: { needs: 'edit_items' } },
+      ...[['Make main', async () => { await api(`/api/items/${item.id}/photos/${p.id}/main`, { method: 'POST' }); }],
+        ['Remove', async () => { if (!confirm('Remove this photo?')) return false; await api(`/api/items/${item.id}/photos/${p.id}`, { method: 'DELETE' }); }]].map(([t, fn]) => {
+        const b = el('button', { type: 'button', className: 'btn ghost', textContent: t });
+        b.addEventListener('click', async () => { try { if ((await fn()) !== false) { renderDetail(await api(`/api/items/${item.id}`)); loadItems(); } } catch (e) { toast(e.message); } });
+        return b;
+      }));
+    return el('div', { className: 'gal-item' }, img, tools);
+  }));
+}
+async function addPhotos(files) {
+  let n = 0;
+  for (const f of files) {
+    const fd = new FormData();
+    fd.append('photo', await shrinkImage(f), 'photo.jpg');
+    try { await api(`/api/items/${state.current.id}/photos`, { method: 'POST', body: fd }); n++; } catch (e) { toast(e.message); break; }
+  }
+  if (n) { toast(`${n} photo${n === 1 ? '' : 's'} added`); renderDetail(await api(`/api/items/${state.current.id}`)); loadItems(); }
+}
+$('#galPick').addEventListener('change', (e) => { const f = [...e.target.files]; e.target.value = ''; if (f.length) addPhotos(f); });
+$('#galCamera').addEventListener('click', async () => {
+  if (useLiveCamera()) { const blob = await takePhoto(); if (blob) addPhotos([blob]); return; }
+  const inp = el('input', { type: 'file', accept: 'image/*' }); inp.setAttribute('capture', 'environment');
+  inp.addEventListener('change', () => { if (inp.files[0]) addPhotos([inp.files[0]]); });
+  inp.click();
 });
 
 // ---------- highlighter ----------

@@ -14,6 +14,24 @@ function productCard(p) {
   const pic = el('div', { className: 'pic', role: 'img' }, p.photo_url ? '' : el('span', { className: 'pic-letter', textContent: (p.name || '?').trim().charAt(0).toUpperCase() }));
   pic.setAttribute('aria-label', p.photo_url ? `Photo of ${p.name}` : 'No photo available');
   if (p.photo_url) pic.style.backgroundImage = `url("${p.photo_url}")`;
+  // More than one photo: tap the picture for the next one.
+  const photos = p.photos?.length ? p.photos : [];
+  if (photos.length > 1) {
+    let n = 0;
+    const dots = el('span', { className: 'pic-dots' }, ...photos.map((_, i) => el('i', { className: i ? '' : 'on' })));
+    pic.append(dots);
+    pic.classList.add('many');
+    pic.tabIndex = 0;
+    pic.setAttribute('aria-label', `Photo 1 of ${photos.length} of ${p.name}. Tap for the next photo.`);
+    const next = () => {
+      n = (n + 1) % photos.length;
+      pic.style.backgroundImage = `url("${photos[n]}")`;
+      [...dots.children].forEach((d, i) => d.classList.toggle('on', i === n));
+      pic.setAttribute('aria-label', `Photo ${n + 1} of ${photos.length} of ${p.name}. Tap for the next photo.`);
+    };
+    pic.addEventListener('click', next);
+    pic.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); next(); } });
+  }
 
   const select = el('select', { id });
   for (const v of p.variants) select.append(el('option', { value: v.id, disabled: !v.in_stock, textContent: `${v.label} · ${money(v.price, currency)}${v.in_stock ? '' : ' (sold out)'}` }));

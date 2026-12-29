@@ -32,6 +32,8 @@ export function activityRouter({ db }) {
       case 'item.bulk': return `bulk edit on ${d.count} items: ${({ price_set: 'price set to Rs ', price_percent: 'price changed by ', move: 'moved to ', reorder_level: 'low stock level ', online: 'online shop ', cost_set: 'cost set to Rs ' })[d.action] ?? d.action}${d.value}${d.action === 'price_percent' ? '%' : ''}`;
       case 'export.month': return `downloaded the monthly report (${a.entity_id})`;
       case 'backup.supabase': return `sent a backup to Supabase (${d.name})`;
+      case 'item.photo_add': return `added a photo to ${d.name ?? item()}`;
+      case 'item.photo_remove': return `removed a photo from ${d.name ?? item()}`;
       case 'item.delete': return `DELETED ${d.name ?? item()}`;
       case 'product.delete': return `DELETED ${d.name ?? 'a product'} with all its sizes/colours (${d.items ?? '?'})`;
       case 'item.assign_barcodes': return `gave barcodes to ${d.count} items`;

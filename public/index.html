@@ -140,6 +140,11 @@
         <button type="button" class="btn ghost" id="editBtn" data-needs="edit_items">Edit</button>
       </div>
       <div class="photo-box"><img id="detailPhoto" alt="" hidden><div id="detailNoPhoto" class="photo-placeholder">No photo</div></div>
+      <div class="gallery" id="gallery"></div>
+      <div class="row" data-needs="edit_items">
+        <button type="button" class="btn grow" id="galCamera">Take photo</button>
+        <label class="btn grow">Add photos <input id="galPick" type="file" accept="image/*" multiple hidden></label>
+      </div>
       <h3 id="detailName"></h3>
       <p id="detailMeta" class="muted"></p>
 

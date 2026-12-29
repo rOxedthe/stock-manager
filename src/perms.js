@@ -26,6 +26,7 @@ export function permFor(method, path) {
   if (/^\/payments\/\d+\/confirm$/.test(p)) return 'orders';
   if (!write) return null;
   if (/^\/items\/\d+\/highlight$/.test(p)) return null; // anyone may highlight
+  if (/^\/items\/\d+\/photos(\/|$)/.test(p)) return 'edit_items';
   if (method === 'DELETE' && /^\/(items|products|classes)\//.test(p)) return 'delete';
   if (/^\/items\/\d+\/adjust$/.test(p)) return 'adjust';
   if (/^\/store\/(deliveries|counts\/\d+\/apply)$/.test(p)) return 'adjust';

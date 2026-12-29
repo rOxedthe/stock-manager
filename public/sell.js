@@ -162,6 +162,7 @@ function showReceipt(s) {
     ...(s.returns ?? []).map((x) => row(`Returned ${x.number}`, '- ' + rs(x.refund), 'rc-ret')),
     el('p', { className: 'muted center', textContent: 'Thank you!' }));
   $('#whatsReceipt').href = 'https://wa.me/?text=' + encodeURIComponent(receiptText(s));
+  $('#invoiceBtn').href = `/invoice.html?sale=${s.id}`;
   $('#voidSale').hidden = document.body.dataset.role !== 'admin' || s.status === 'void' || (s.returns ?? []).length > 0;
   $('#returnBox').hidden = true;
   $('#returnBtn').hidden = s.status === 'void' || s.items.every((l) => l.returned >= l.quantity);

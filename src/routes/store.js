@@ -346,6 +346,57 @@ export function storeRouter({ db, audit, getItem }) {
       suggest: Math.max(1, (i.reorder_level || 2) * 2 - Math.max(0, i.quantity)), supplier: i.supplier ?? '', supplier_phone: i.supplier_phone ?? '' })));
   });
 
+  // ---- Customers: everyone who bought, from shop sales (customer box) and online orders ----
+  const keyOf = (name, phone) => {
+    const digits = String(phone ?? '').replace(/\D/g, '');
+    if (digits.length >= 7) return 'p' + digits.slice(-10);
+    const n = String(name ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+    return n ? 'n' + n : null;
+  };
+  const splitCustomer = (text) => {
+    const t = String(text ?? '');
+    const phone = (t.match(/\+?\d[\d\s-]{6,}\d/) ?? [''])[0];
+    return { name: t.replace(phone, '').replace(/[,;/]+/g, ' ').trim(), phone: phone.replace(/[\s-]/g, '') };
+  };
+  const allPurchases = () => {
+    const out = [];
+    for (const s of db.prepare("SELECT id, number, customer, total, status, created_at FROM sales WHERE customer <> ''").all()) {
+      const c = splitCustomer(s.customer);
+      out.push({ key: keyOf(c.name, c.phone), name: c.name, phone: c.phone, email: '', kind: 'shop', id: s.id, number: s.number, total: s.status === 'done' ? s.total : 0, status: s.status, at: s.created_at });
+    }
+    for (const o of db.prepare("SELECT id, number, contact_name, contact_phone, contact_email, total, currency, status, created_at FROM orders WHERE currency = 'NPR'").all()) {
+      out.push({ key: keyOf(o.contact_name, o.contact_phone), name: o.contact_name, phone: o.contact_phone, email: o.contact_email, kind: 'online', id: o.id, number: o.number, total: o.status === 'cancelled' ? 0 : o.total, status: o.status, at: o.created_at });
+    }
+    return out.filter((x) => x.key);
+  };
+  r.get('/customers', (req, res) => {
+    const q = str(req.query.q, 60).toLowerCase();
+    const by = new Map();
+    for (const p of allPurchases()) {
+      const c = by.get(p.key) ?? { key: p.key, name: '', phone: '', email: '', visits: 0, spent: 0, last: '' };
+      c.name ||= p.name; c.phone ||= p.phone; c.email ||= p.email;
+      c.visits++; c.spent += p.total; if (p.at > c.last) c.last = p.at;
+      by.set(p.key, c);
+    }
+    let list = [...by.values()];
+    if (q) list = list.filter((c) => [c.name, c.phone, c.email].some((v) => String(v).toLowerCase().includes(q)));
+    list.sort((a, b) => b.last.localeCompare(a.last));
+    res.json(list.slice(0, 300).map((c) => ({ ...c, spent: major(c.spent) })));
+  });
+  r.get('/customers/:key', (req, res) => {
+    const key = str(req.params.key, 80);
+    const mine = allPurchases().filter((p) => p.key === key).sort((a, b) => b.at.localeCompare(a.at));
+    if (!mine.length) throw new HttpError(404, 'Customer not found');
+    const lines = (p) => p.kind === 'shop'
+      ? db.prepare('SELECT name, variant, quantity FROM sale_items WHERE sale_id = ?').all(p.id)
+      : db.prepare('SELECT name, variant, quantity FROM order_items WHERE order_id = ?').all(p.id);
+    res.json({
+      key, name: mine.find((p) => p.name)?.name ?? '', phone: mine.find((p) => p.phone)?.phone ?? '', email: mine.find((p) => p.email)?.email ?? '',
+      spent: major(mine.reduce((n, p) => n + p.total, 0)),
+      purchases: mine.map((p) => ({ kind: p.kind, id: p.id, number: p.number, total: major(p.total), status: p.status, at: p.at, items: lines(p) })),
+    });
+  });
+
   // ---- Returns and exchanges ----
   r.post('/returns', (req, res) => {
     const b = req.body ?? {};
