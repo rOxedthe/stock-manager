@@ -44,7 +44,9 @@ function dbPhotos(storage) {
   };
 }
 
-const PORT = 3000;
+// A fresh port for each copy of the code: after a deploy the old copy can live on for a while in the same
+// process (while someone has the app open), and if both used one port the old code kept answering.
+const PORT = 20000 + Math.floor(Math.random() * 30000);
 const SWEEP_MS = 5 * 60_000;
 
 // Cloudflare puts an idle object to sleep and later builds a new one, sometimes in the same process where the

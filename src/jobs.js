@@ -6,7 +6,8 @@ import { HttpError, str, wrap } from './http.js';
 const OFFSET_MIN = Number(globalThis.process?.env?.TZ_OFFSET_MINUTES ?? 345); // Nepal
 const localNow = () => new Date(Date.now() + OFFSET_MIN * 60_000);
 const SECRET = new Set(['telegram_token', 'supabase_key']);
-export const SETTING_KEYS = ['telegram_token', 'telegram_chat', 'alert_hour', 'alerts_on', 'supabase_url', 'supabase_key', 'supabase_bucket', 'supabase_on'];
+export const SETTING_KEYS = ['telegram_token', 'telegram_chat', 'alert_hour', 'alerts_on', 'supabase_url', 'supabase_key', 'supabase_bucket', 'supabase_on',
+  'loyalty_on', 'loyalty_per', 'loyalty_value', 'date_style'];
 
 export function settingsStore(db) {
   const get = (k) => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value ?? '';

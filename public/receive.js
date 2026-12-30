@@ -1,5 +1,5 @@
 // Receive a delivery: pick items, how many came in, cost each (admins), supplier.
-import { $, el, api, toast, showError, newRef, signOut, autocomplete } from '/common.js';
+import { $, el, api, toast, showError, newRef, signOut, autocomplete, fmtDate } from '/common.js';
 import { scanCode } from '/camera.js';
 
 let items = [], suppliers = [], ref = newRef();
@@ -123,14 +123,14 @@ $('#rvSave').addEventListener('click', async () => {
 async function loadPast() {
   const past = await api('/api/store/deliveries');
   $('#rvPast').replaceChildren(...(past.length ? past.map((d) => el('li', { className: 'sale-row static' },
-    el('span', { textContent: `${d.number} · ${new Date(d.created_at).toLocaleDateString()}` }),
+    el('span', { textContent: `${d.number} · ${fmtDate(d.created_at)}` }),
     el('span', { className: 'muted', textContent: `${d.supplier || 'No supplier'}${d.invoice ? ` · bill ${d.invoice}` : ''} · ${d.items.map((l) => `${l.quantity} x ${l.name}${l.variant ? ` (${l.variant})` : ''}`).join(', ')}` }),
     el('strong', { textContent: d.total_cost != null ? rs(d.total_cost) : `${d.items.reduce((n, l) => n + l.quantity, 0)} units` })))
     : [el('li', { className: 'muted', textContent: 'No deliveries yet.' })]));
 }
 function renderSuppliers() {
   $('#rvSuppliers').replaceChildren(...(suppliers.length ? suppliers.map((s) => el('li', {},
-    el('strong', { textContent: s.name }), `${s.phone ? ` · ${s.phone}` : ''} · ${s.deliveries} deliver${s.deliveries === 1 ? 'y' : 'ies'}${s.last_delivery ? `, last ${new Date(s.last_delivery).toLocaleDateString()}` : ''}`))
+    el('strong', { textContent: s.name }), `${s.phone ? ` · ${s.phone}` : ''} · ${s.deliveries} deliver${s.deliveries === 1 ? 'y' : 'ies'}${s.last_delivery ? `, last ${fmtDate(s.last_delivery)}` : ''}`))
     : [el('li', { className: 'muted', textContent: 'Suppliers appear here after their first delivery.' })]));
 }
 window.addEventListener('live-change', load);

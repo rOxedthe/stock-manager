@@ -13,8 +13,9 @@ const PHOTO_NAME = /^[\w-]{8,64}\.(jpg|png|webp|heic|heif)$/;
 /** Parents before children. Sessions are left out on purpose: everyone signs in again after a restore. */
 export const TABLES = [
   'users', 'categories', 'products', 'items', 'item_prices', 'orders', 'order_items', 'payments', 'shipments', 'shipment_events',
-  'sales', 'sale_items', 'cash_closes', 'counts', 'count_lines',
-  'suppliers', 'deliveries', 'delivery_items', 'returns', 'return_items', 'item_photos', 'discount_codes', 'settings', 'stock_movements', 'audit_log', 'issues', 'ai_usage',
+  'customers', 'sales', 'sale_items', 'cash_closes', 'counts', 'count_lines',
+  'suppliers', 'deliveries', 'delivery_items', 'returns', 'return_items', 'customer_ledger', 'gift_cards', 'expenses', 'supplier_payments',
+  'item_photos', 'discount_codes', 'settings', 'stock_movements', 'audit_log', 'issues', 'ai_usage',
 ];
 const columnsOf = (db, t) => db.prepare(`SELECT name FROM pragma_table_info('${t}')`).all().map((r) => r.name);
 

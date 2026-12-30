@@ -40,10 +40,33 @@
           </label>
           <label class="field grow">Reason <input id="discReason" maxlength="200" placeholder="e.g. Regular customer"></label>
         </div>
+        <div class="row">
+          <label class="field grow">Customer phone or name (optional) <input id="customer" maxlength="100" placeholder="98XXXXXXXX Sita" autocomplete="off"></label>
+        </div>
+        <div id="custCard" class="cust-card" hidden>
+          <p id="custLine"></p>
+          <div class="row" id="pointsRow" hidden>
+            <label class="field grow">Use points <input id="usePoints" type="number" min="0" step="1" inputmode="numeric" placeholder="0"></label>
+            <button type="button" class="btn" id="allPoints">Use all</button>
+          </div>
+          <label class="check" id="creditRow" hidden><input type="checkbox" id="useCredit"> <span id="creditLabel">Pay with store credit</span></label>
+        </div>
+        <details class="gift-pay" id="giftBox">
+          <summary>Pay with a gift card</summary>
+          <div class="row">
+            <label class="field grow">Gift card code <input id="giftCode" maxlength="20" placeholder="GC-XXXX-XXXX" autocapitalize="characters" autocomplete="off"></label>
+            <button type="button" class="btn" id="giftCheck">Check</button>
+          </div>
+          <p id="giftLine" class="muted" role="status"></p>
+        </details>
         <div class="totals">
           <div><span>Subtotal</span><strong id="tSub">Rs 0</strong></div>
           <div><span>Discount</span><strong id="tDisc">Rs 0</strong></div>
+          <div id="tPointsRow" hidden><span>Points</span><strong id="tPoints"></strong></div>
           <div class="grand"><span>Total</span><strong id="tTotal">Rs 0</strong></div>
+          <div id="tCreditRow" hidden><span>Store credit</span><strong id="tCredit"></strong></div>
+          <div id="tGiftRow" hidden><span>Gift card</span><strong id="tGift"></strong></div>
+          <div id="tPayRow" class="grand" hidden><span>To pay now</span><strong id="tPay"></strong></div>
         </div>
         <div class="pay" role="group" aria-label="Payment">
           <button type="button" data-pay="cash" aria-pressed="true">Cash</button>
@@ -55,7 +78,6 @@
           <div class="field grow change"><span>Change to give</span><strong id="tChange">-</strong></div>
         </div>
         <div class="row">
-          <label class="field grow">Customer (optional) <input id="customer" maxlength="100" placeholder="Name or phone"></label>
           <label class="field grow">Note (optional) <input id="saleNote" maxlength="300"></label>
         </div>
         <p id="sellError" class="error" role="alert" hidden></p>
@@ -68,7 +90,7 @@
 
     <section class="panel" aria-labelledby="h-today">
       <div class="row between flush wrap"><h2 id="h-today">Today</h2><span id="daySummary" class="muted"></span></div>
-      <div class="row flush"><a class="btn" href="/customers.html">Customers</a><input id="findSale" type="search" class="grow" placeholder="Find an older receipt: number (e.g. 12) or customer, then Enter" autocomplete="off"></div>
+      <div class="row flush wrap find-row"><a class="btn" href="/customers.html">Customers</a><button type="button" class="btn" id="sellGift" data-needs="sell">Sell a gift card</button><input id="findSale" type="search" class="grow" placeholder="Find an older receipt: number (e.g. 12) or customer, then Enter" autocomplete="off"></div>
       <ul id="todaySales" class="sales-list"></ul>
       <h3>Close the day</h3>
       <p class="muted">Count the cash in the drawer. The app compares it with today's cash sales minus cash refunds.</p>
@@ -104,12 +126,37 @@
           <button type="button" data-rpay="cash" aria-pressed="true">Cash back</button>
           <button type="button" data-rpay="qr" aria-pressed="false">QR back</button>
           <button type="button" data-rpay="card" aria-pressed="false">Card back</button>
+          <button type="button" data-rpay="credit" aria-pressed="false">Store credit</button>
         </div>
+        <label class="field" id="returnCustRow" hidden>Customer for the store credit (phone and name) <input id="returnCust" maxlength="100" placeholder="98XXXXXXXX Sita"></label>
         <label class="field">Reason <input id="returnReason" maxlength="200" placeholder="e.g. Wrong size"></label>
         <p id="returnError" class="error" role="alert" hidden></p>
         <button type="button" class="btn primary block" id="returnSave">Save return</button>
       </div>
       <button type="button" class="btn ghost block no-print danger-text" id="voidSale" hidden>Cancel this sale (put items back in stock)</button>
+    </div>
+  </section>
+  <section id="giftSheet" class="sheet" hidden aria-modal="true" role="dialog" aria-labelledby="gsTitle">
+    <div class="sheet-body">
+      <div class="sheet-head"><button type="button" class="btn ghost" data-close>Back</button><h2 id="gsTitle">Sell a gift card</h2><span></span></div>
+      <form id="giftForm">
+        <label class="field">Amount (Rs) <input id="gAmount" type="number" min="1" step="1" inputmode="numeric" required></label>
+        <div class="pay" role="group" aria-label="Paid by">
+          <button type="button" data-gpay="cash" aria-pressed="true">Cash</button>
+          <button type="button" data-gpay="qr" aria-pressed="false">QR</button>
+          <button type="button" data-gpay="card" aria-pressed="false">Card</button>
+          <button type="button" data-gpay="free" aria-pressed="false" class="admin-only-inline">Free (gift from the shop)</button>
+        </div>
+        <label class="field">Bought by (optional) <input id="gBuyer" maxlength="100"></label>
+        <label class="field">Note (optional) <input id="gNote" maxlength="200" placeholder="e.g. For Sita's birthday"></label>
+        <p id="giftError" class="error" role="alert" hidden></p>
+        <button class="btn primary block" type="submit">Create gift card</button>
+      </form>
+      <div id="giftDone" hidden>
+        <p class="muted">Give the customer this code. They can spend it in parts.</p>
+        <p class="gift-code" id="gCodeOut"></p>
+        <div class="row"><a class="btn primary grow" id="gPrint">Print the card</a><a class="btn grow" id="gWhats" target="_blank" rel="noopener">Send on WhatsApp</a></div>
+      </div>
     </div>
   </section>
   <div id="toast" class="toast" role="status" hidden></div>

@@ -12,7 +12,9 @@ async function load() {
   const t = p.total;
   $('#profitKpis').replaceChildren(
     kpi('Sales', rs(t.revenue), `${t.units} units sold in ${days} days`),
-    kpi('Profit', rs(t.profit), `margin ${pct(t.profit, t.revenue)}`, t.profit < 0 ? 'bad' : ''),
+    kpi('Profit on goods', rs(t.profit), `margin ${pct(t.profit, t.revenue)}`, t.profit < 0 ? 'bad' : ''),
+    kpi('Expenses', rs(p.expenses.total), p.expenses.by_category.slice(0, 2).map((c) => `${c.category} ${rs(c.total)}`).join(', ') || 'none added'),
+    kpi('Profit after expenses', rs(p.net_profit), 'what is really left', p.net_profit < 0 ? 'bad' : ''),
     kpi('Stock value at cost', rs(p.stock.at_cost), 'what the shelves cost you'),
     kpi('Stock value at price', rs(p.stock.at_price), 'if everything sold at full price'),
   );

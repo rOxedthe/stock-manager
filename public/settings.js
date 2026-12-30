@@ -4,6 +4,7 @@ import { $, el, api, toast } from '/common.js';
 for (let h = 6; h <= 22; h++) $('#alertHour').append(el('option', { value: h, textContent: `${String(h).padStart(2, '0')}:00` }));
 const when = (iso) => (iso ? new Date(iso).toLocaleString() : 'never');
 function show(s) {
+  showLoyalty(s);
   $('#tgToken').value = s.telegram_token === 'saved' ? '' : s.telegram_token;
   $('#tgToken').placeholder = s.telegram_token === 'saved' ? 'saved (type to replace)' : '123456:ABC...';
   $('#tgChat').value = s.telegram_chat; $('#alertHour').value = s.alert_hour || '9'; $('#alertsOn').checked = s.alerts_on === '1';
@@ -13,6 +14,23 @@ function show(s) {
   $('#sbOn').checked = s.supabase_on === '1';
   $('#sbStatus').textContent = `Last backup: ${when(s.supabase_last)}${s.supabase_last_name ? ` (${s.supabase_last_name})` : ''}${s.supabase_last_error ? ` · last problem: ${s.supabase_last_error}` : ''}`;
 }
+function showLoyalty(s) {
+  $('#loyOn').checked = s.loyalty_on === '1';
+  $('#loyPer').value = s.loyalty_per || 100;
+  $('#loyValue').value = s.loyalty_value || 1;
+  $('#dateStyle').value = s.date_style || 'ad';
+  loyExample();
+}
+function loyExample() {
+  const per = Number($('#loyPer').value) || 100, val = Number($('#loyValue').value) || 1;
+  $('#loyExample').textContent = `Example: a Rs 5,000 sale earns ${Math.floor(5000 / per)} points, worth Rs ${Math.floor(5000 / per) * val} off next time (${Math.round((val / per) * 1000) / 10}% back).`;
+}
+['#loyPer', '#loyValue'].forEach((x) => $(x).addEventListener('input', loyExample));
+$('#saveLoyalty').addEventListener('click', () => {
+  localStorage.removeItem('display');
+  save({ loyalty_on: $('#loyOn').checked ? '1' : '0', loyalty_per: $('#loyPer').value || '100', loyalty_value: $('#loyValue').value || '1', date_style: $('#dateStyle').value });
+});
+
 async function load() { try { show(await api('/api/settings')); } catch { /* staff: section hidden */ } }
 const save = (body) => api('/api/settings', { method: 'PUT', body }).then((s) => { show(s); toast('Saved'); }).catch((e) => toast(e.message));
 $('#saveAlerts').addEventListener('click', () => save({ telegram_token: $('#tgToken').value.trim(), telegram_chat: $('#tgChat').value.trim(), alert_hour: $('#alertHour').value, alerts_on: $('#alertsOn').checked ? '1' : '0' }));

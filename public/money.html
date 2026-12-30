@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111827">
+  <title>Money - Stock Manager</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Ronin Stock">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="topbar">
+    <h1>Expenses, suppliers and gift cards</h1>
+    <nav aria-label="Main" class="nav"><button type="button" class="btn ghost" id="signOut">Sign out</button></nav>
+  </header>
+  <main id="main" class="wide">
+    <p id="notAdmin" class="error" hidden>Only managers can see this page.</p>
+    <section class="panel" aria-labelledby="h-exp" id="expenses">
+      <div class="row between flush wrap"><h2 id="h-exp">Expenses</h2>
+        <label class="field">Month <input id="expMonth" type="month"></label></div>
+      <p class="muted">Rent, salaries, delivery and other costs. The Dashboard takes them off the profit. Tick "from the till" when the cash came out of the shop drawer, so the end-of-day count still matches.</p>
+      <form id="expForm" class="code-form">
+        <label class="field">Date <input id="eDay" type="date" required></label>
+        <label class="field">For <input id="eCat" list="expCats" maxlength="60" required placeholder="Rent"><datalist id="expCats"></datalist></label>
+        <label class="field">Amount (Rs) <input id="eAmount" type="number" min="1" step="1" inputmode="numeric" required></label>
+        <label class="field">Paid by <select id="eMethod"><option value="cash">Cash</option><option value="bank">Bank transfer</option><option value="qr">QR</option><option value="card">Card</option></select></label>
+        <label class="check" id="eTillRow"><input type="checkbox" id="eTill"> From the till</label>
+        <label class="field">Note (optional) <input id="eNote" maxlength="300"></label>
+        <button class="btn primary" type="submit">Add expense</button>
+      </form>
+      <p id="expError" class="error" role="alert" hidden></p>
+      <p id="expTotal" class="big-line"></p>
+      <ul id="expCatsList" class="chips"></ul>
+      <ul id="expList" class="plain-list stack"></ul>
+    </section>
+
+    <section class="panel" aria-labelledby="h-sup" id="suppliers">
+      <h2 id="h-sup">Suppliers: what you owe</h2>
+      <p class="muted">Each delivery with a cost adds to what you owe. Record each payment here. Deliveries without a cost are not counted.</p>
+      <div class="table-wrap"><table class="import-table"><thead><tr><th>Supplier</th><th>Bought</th><th>Paid</th><th>Still owed</th><th></th></tr></thead><tbody id="supRows"></tbody></table></div>
+    </section>
+
+    <section class="panel" aria-labelledby="h-gc" id="giftcards">
+      <h2 id="h-gc">Gift cards</h2>
+      <p class="muted">Sell new ones from the Sell page. Money for a gift card is counted as a sale only when the card is spent.</p>
+      <ul id="gcList" class="plain-list stack"></ul>
+    </section>
+  </main>
+
+  <section id="supSheet" class="sheet" hidden aria-modal="true" role="dialog" aria-labelledby="supTitle">
+    <div class="sheet-body">
+      <div class="sheet-head"><button type="button" class="btn ghost" data-close>Back</button><h2 id="supTitle">Supplier</h2><span></span></div>
+      <p id="supInfo" class="big-line"></p>
+      <form id="payForm">
+        <div class="row">
+          <label class="field grow">Pay (Rs) <input id="pAmount" type="number" min="1" step="1" inputmode="numeric" required></label>
+          <label class="field grow">By <select id="pMethod"><option value="cash">Cash</option><option value="bank">Bank transfer</option><option value="qr">QR</option><option value="card">Card</option></select></label>
+        </div>
+        <label class="check" id="pTillRow"><input type="checkbox" id="pTill"> From the till</label>
+        <label class="field">Note (optional) <input id="pNote" maxlength="300"></label>
+        <p id="payError" class="error" role="alert" hidden></p>
+        <button class="btn primary block" type="submit">Save payment</button>
+      </form>
+      <h3>History</h3>
+      <ul id="supHistory" class="plain-list stack"></ul>
+    </div>
+  </section>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script type="module" src="/nav.js"></script>
+  <script type="module" src="/money.js"></script>
+  <script type="module" src="/install.js"></script>
+</body>
+</html>

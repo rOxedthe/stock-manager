@@ -5,12 +5,12 @@ import { str } from '../http.js';
 
 const rs = (n) => (n == null ? '' : `Rs ${Number(n).toLocaleString('en-IN')}`);
 const GROUPS = {
-  sales: ['sale.', 'day.'],
-  stock: ['stock.', 'count.', 'delivery.'],
+  sales: ['sale.', 'day.', 'gift.', 'customer.'],
+  stock: ['stock.', 'count.', 'delivery.', 'supplier.'],
   items: ['item.', 'product.', 'class.', 'discount.'],
   orders: ['order.', 'payment.', 'shipment.'],
   people: ['user.', 'auth.'],
-  backup: ['backup.', 'export.', 'settings.'],
+  backup: ['backup.', 'export.', 'settings.', 'expense.'],
 };
 
 const IMPORTANT = ['item.delete', 'product.delete', 'class.delete', 'sale.void', 'backup.restore', 'count.apply', 'order.cancel', 'user.update'];
@@ -62,6 +62,14 @@ export function activityRouter({ db }) {
       case 'order.create': return `new online order ${d.number ?? ''}`;
       case 'order.status': return `changed order #${a.entity_id} to ${d.to ?? d.status ?? ''}`;
       case 'order.cancel': return `cancelled order #${a.entity_id}`;
+      case 'gift.create': return `sold gift card ${d.code} for Rs ${d.amount}${d.method === 'free' ? ' (free)' : ''}`;
+      case 'gift.update': return `${d.active ? 'turned on' : 'turned off'} gift card ${d.code}`;
+      case 'expense.create': return `added expense: ${d.category}, Rs ${d.amount}`;
+      case 'expense.delete': return `deleted expense: ${d.category}, Rs ${d.amount}`;
+      case 'supplier.pay': return `paid ${d.name} Rs ${d.amount}`;
+      case 'supplier.pay_delete': return `deleted a payment of Rs ${d.amount} to ${d.name}`;
+      case 'customer.update': return `saved customer ${d.name || ''}`.trim();
+      case 'customer.adjust': return `${d.delta > 0 ? 'gave' : 'took'} ${d.kind === 'credit' ? `Rs ${Math.abs(d.delta)} store credit` : `${Math.abs(d.delta)} points`} ${d.delta > 0 ? 'to' : 'from'} ${d.name || 'a customer'}: ${d.reason}`;
       case 'discount.create': return `created discount code ${d.code}`;
       case 'discount.update': return `changed discount code ${d.code}`;
       case 'settings.update': return `changed settings: ${[].concat(d.keys ?? []).join(', ')}`;

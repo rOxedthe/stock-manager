@@ -30,7 +30,7 @@ export function permFor(method, path) {
   if (method === 'DELETE' && /^\/(items|products|classes)\//.test(p)) return 'delete';
   if (/^\/items\/\d+\/adjust$/.test(p)) return 'adjust';
   if (/^\/store\/(deliveries|counts\/\d+\/apply)$/.test(p)) return 'adjust';
-  if (/^\/store\/(sales|returns|day\/close)(\/|$)/.test(p)) return /\/void$/.test(p) ? null : 'sell';
+  if (/^\/store\/(sales|returns|day\/close|gift-cards|customers)(\/|$)/.test(p)) return /\/void$/.test(p) ? null : 'sell';
   if (/^\/(items|import|classes|products|discounts)(\/|$)/.test(p)) return 'edit_items';
   return null;
 }

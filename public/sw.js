@@ -1,6 +1,6 @@
 // Caches the app shell so the UI opens instantly. API calls and photos always hit the network.
-const CACHE = 'stock-shell-v18';
-const SHELL = ['/login.html', '/styles.css', '/common.js', '/login.js', '/nav.js', '/install.js', '/manifest.webmanifest', '/icon-192.png'];
+const CACHE = 'stock-shell-v19';
+const SHELL = ['/login.html', '/styles.css', '/common.js', '/bs.js', '/login.js', '/nav.js', '/install.js', '/manifest.webmanifest', '/icon-192.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
