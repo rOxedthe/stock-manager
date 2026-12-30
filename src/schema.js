@@ -400,7 +400,82 @@ const V9 = `
   );
 `;
 
-export const SCHEMA_VERSION = 9;
+// v10: customers with loyalty points and store credit, gift cards, expenses, supplier payments.
+const V10 = `
+  CREATE TABLE customers (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    phone_key  TEXT UNIQUE,
+    name       TEXT NOT NULL DEFAULT '',
+    phone      TEXT NOT NULL DEFAULT '',
+    email      TEXT NOT NULL DEFAULT '',
+    note       TEXT NOT NULL DEFAULT '',
+    points     INTEGER NOT NULL DEFAULT 0 CHECK (points >= 0),
+    credit     INTEGER NOT NULL DEFAULT 0 CHECK (credit >= 0),
+    created_at TEXT NOT NULL DEFAULT (${NOW})
+  );
+  CREATE TABLE customer_ledger (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+    kind        TEXT NOT NULL CHECK (kind IN ('points','credit')),
+    delta       INTEGER NOT NULL,
+    reason      TEXT NOT NULL DEFAULT '',
+    sale_id     INTEGER REFERENCES sales(id) ON DELETE SET NULL,
+    return_id   INTEGER REFERENCES returns(id) ON DELETE SET NULL,
+    user_id     INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at  TEXT NOT NULL DEFAULT (${NOW})
+  );
+  CREATE INDEX idx_ledger_customer ON customer_ledger(customer_id, id);
+  ALTER TABLE sales ADD COLUMN customer_id INTEGER REFERENCES customers(id) ON DELETE SET NULL;
+  ALTER TABLE sales ADD COLUMN credit_used INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE sales ADD COLUMN gift_used INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE sales ADD COLUMN gift_card_id INTEGER;
+  ALTER TABLE sales ADD COLUMN points_used INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE sales ADD COLUMN points_earned INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE returns ADD COLUMN to_credit INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE gift_cards (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    code        TEXT NOT NULL UNIQUE,
+    initial     INTEGER NOT NULL CHECK (initial > 0),
+    balance     INTEGER NOT NULL CHECK (balance >= 0),
+    method      TEXT NOT NULL CHECK (method IN ('cash','qr','card','free')),
+    buyer       TEXT NOT NULL DEFAULT '',
+    note        TEXT NOT NULL DEFAULT '',
+    active      INTEGER NOT NULL DEFAULT 1,
+    user_id     INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    client_ref  TEXT,
+    created_at  TEXT NOT NULL DEFAULT (${NOW})
+  );
+  CREATE UNIQUE INDEX idx_gift_ref ON gift_cards(client_ref) WHERE client_ref IS NOT NULL;
+  CREATE TABLE expenses (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    day        TEXT NOT NULL,
+    category   TEXT NOT NULL,
+    amount     INTEGER NOT NULL CHECK (amount > 0),
+    method     TEXT NOT NULL CHECK (method IN ('cash','qr','card','bank')),
+    from_till  INTEGER NOT NULL DEFAULT 0,
+    note       TEXT NOT NULL DEFAULT '',
+    user_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    client_ref TEXT,
+    created_at TEXT NOT NULL DEFAULT (${NOW})
+  );
+  CREATE UNIQUE INDEX idx_expenses_ref ON expenses(client_ref) WHERE client_ref IS NOT NULL;
+  CREATE INDEX idx_expenses_day ON expenses(day);
+  CREATE TABLE supplier_payments (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    supplier_id INTEGER NOT NULL REFERENCES suppliers(id) ON DELETE CASCADE,
+    amount      INTEGER NOT NULL CHECK (amount > 0),
+    method      TEXT NOT NULL CHECK (method IN ('cash','qr','card','bank')),
+    from_till   INTEGER NOT NULL DEFAULT 0,
+    note        TEXT NOT NULL DEFAULT '',
+    user_id     INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    client_ref  TEXT,
+    created_at  TEXT NOT NULL DEFAULT (${NOW})
+  );
+  CREATE UNIQUE INDEX idx_supplier_pay_ref ON supplier_payments(client_ref) WHERE client_ref IS NOT NULL;
+  CREATE INDEX idx_supplier_pay ON supplier_payments(supplier_id);
+`;
+
+export const SCHEMA_VERSION = 10;
 
 /** Bring the database up to date. `version` reads/writes the schema version ({ get, set }). */
 export function migrateSchema(db, version) {
@@ -422,4 +497,19 @@ export function migrateSchema(db, version) {
   step(7, () => db.exec(V7));
   step(8, () => db.exec(V8));
   step(9, () => db.exec(V9));
+  step(10, () => {
+    db.exec(V10);
+    // Past shop sales with a phone number in the Customer box become saved customers.
+    for (const sale of db.prepare("SELECT id, customer FROM sales WHERE customer <> ''").all()) {
+      const m = sale.customer.match(/\+?\d[\d\s-]{6,}\d/);
+      const phone = m ? m[0].replace(/[\s-]/g, '') : '';
+      const digits = phone.replace(/\D/g, '');
+      if (digits.length < 7) continue;
+      const key = digits.slice(-10);
+      const name = sale.customer.replace(m[0], '').replace(/[,;/]+/g, ' ').replace(/\s+/g, ' ').trim();
+      let c = db.prepare('SELECT id FROM customers WHERE phone_key = ?').get(key);
+      if (!c) c = { id: Number(db.prepare('INSERT INTO customers (phone_key, name, phone) VALUES (?, ?, ?)').run(key, name, phone).lastInsertRowid) };
+      db.prepare('UPDATE sales SET customer_id = ? WHERE id = ?').run(c.id, sale.id);
+    }
+  });
 }

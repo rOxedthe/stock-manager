@@ -1,3 +1,4 @@
+import { formatBS } from '/bs.js';
 // Shared helpers for every page (staff and storefront).
 
 export const $ = (s, root = document) => root.querySelector(s);
@@ -54,7 +55,18 @@ export function money(minor, currency = 'NPR') {
   }
 }
 
-export const when = (iso) => (iso ? new Date(iso).toLocaleString() : '');
+// Dates as the shop chose on the Team page: English (AD), Nepali (BS) or both. nav.js keeps the choice in localStorage.
+export const dateStyle = () => { try { return JSON.parse(localStorage.getItem('display') || '{}').date_style || 'ad'; } catch { return 'ad'; } };
+export function fmtDate(iso, opts = { day: 'numeric', month: 'short', year: 'numeric' }) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  const ad = d.toLocaleDateString([], opts), bs = formatBS(d);
+  const s = dateStyle();
+  return s === 'bs' && bs ? bs : s === 'both' && bs ? `${bs} (${ad})` : ad;
+}
+export const fmtTime = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+export const fmtDateTime = (iso) => (iso ? `${fmtDate(iso)}, ${fmtTime(iso)}` : '');
+export const when = (iso) => fmtDateTime(iso);
 export const pretty = (s) => String(s ?? '').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
 
 /** Polite live-region announcements: read by screen readers, visible as a toast. */

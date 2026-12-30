@@ -8,6 +8,7 @@ import { SECURITY_HEADERS } from './headers.js';
 import { backupRouter, buildBackup } from './backup.js';
 import { makeJobs, settingsRouter } from './jobs.js';
 import { storeRouter } from './routes/store.js';
+import { moneyRouter } from './routes/money.js';
 import { activityRouter } from './routes/activity.js';
 import { permFor, permsOf, PERMS } from './perms.js';
 import { readXlsx, readDelimited, toRecords, imageExt } from './sheet.js';
@@ -787,6 +788,7 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
 
   app.use('/api', stock);
   app.use('/api/store', storeRouter({ db, audit, getItem }));
+  app.use('/api/store', moneyRouter({ db, audit }));
   const jobs = makeJobs({ db, fetchFn, makeBackup: () => buildBackup({ db, photos }) });
   app.use('/api/settings', settingsRouter({ jobs, audit }));
   app.use('/api/activity', activityRouter({ db }));

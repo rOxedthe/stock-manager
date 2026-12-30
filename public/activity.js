@@ -1,8 +1,8 @@
-import { $, el, api, toast, signOut } from '/common.js';
+import { $, el, api, toast, signOut, fmtDate } from '/common.js';
 
 $('#signOut')?.addEventListener('click', signOut);
 let last = null;
-const day = (iso) => new Date(iso).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+const day = (iso) => fmtDate(iso, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 const time = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
 function query(before) {

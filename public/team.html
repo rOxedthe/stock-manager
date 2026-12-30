@@ -67,6 +67,22 @@
       </div>
     </section>
 
+    <section id="loyaltySection" class="admin-only" aria-labelledby="h-loyalty">
+      <h2 id="h-loyalty">Loyalty points and dates</h2>
+      <div class="card-form">
+        <label class="check"><input type="checkbox" id="loyOn"> Customers earn points (type their phone number in the Customer box when selling)</label>
+        <div class="row">
+          <label class="field grow">1 point for every (Rs) <input id="loyPer" type="number" min="1" step="1" placeholder="100"></label>
+          <label class="field grow">1 point is worth (Rs) <input id="loyValue" type="number" min="0.01" step="0.01" placeholder="1"></label>
+        </div>
+        <p class="muted" id="loyExample"></p>
+        <label class="field">Dates on receipts, invoices and lists
+          <select id="dateStyle"><option value="ad">English dates (AD)</option><option value="bs">Nepali dates (BS)</option><option value="both">Both</option></select></label>
+        <button type="button" class="btn primary" id="saveLoyalty">Save</button>
+        <p id="loyStatus" class="muted" role="status"></p>
+      </div>
+    </section>
+
     <section id="settingsSection" class="admin-only" aria-labelledby="h-alerts">
       <h2 id="h-alerts">Daily low-stock alert (Telegram)</h2>
       <div class="card-form">

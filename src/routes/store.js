@@ -4,6 +4,7 @@ import express from 'express';
 import { HttpError, str, parseId, tx } from '../http.js';
 import { requireStaff, requireAdmin } from '../auth.js';
 import { toMinor, toMajor } from '../money.js';
+import { findOrCreateCustomer, splitCustomer, loyalty, ledger } from '../customers.js';
 
 const OFFSET_MIN = Number(globalThis.process?.env?.TZ_OFFSET_MINUTES ?? 345); // Nepal
 const SHIFT = `'${OFFSET_MIN >= 0 ? '+' : '-'}${Math.abs(OFFSET_MIN)} minutes'`;
@@ -21,8 +22,12 @@ export function storeRouter({ db, audit, getItem }) {
 
   const saleOut = (s) => s && {
     ...s, subtotal: major(s.subtotal), discount: major(s.discount), total: major(s.total), cash_given: major(s.cash_given),
-    change: s.cash_given != null ? major(s.cash_given - s.total) : null,
-    returns: db.prepare('SELECT id, number, refund, method, created_at FROM returns WHERE sale_id = ? ORDER BY id').all(s.id).map((x) => ({ ...x, refund: major(x.refund) })),
+    credit_used: major(s.credit_used ?? 0), gift_used: major(s.gift_used ?? 0),
+    to_pay: major(s.total - (s.credit_used ?? 0) - (s.gift_used ?? 0)),
+    change: s.cash_given != null ? major(s.cash_given - (s.total - (s.credit_used ?? 0) - (s.gift_used ?? 0))) : null,
+    customer_info: s.customer_id ? db.prepare('SELECT id, name, phone, points, credit FROM customers WHERE id = ?').all(s.customer_id).map((c) => ({ ...c, credit: major(c.credit) }))[0] ?? null : null,
+    gift_code: s.gift_card_id ? db.prepare('SELECT code FROM gift_cards WHERE id = ?').get(s.gift_card_id)?.code ?? '' : '',
+    returns: db.prepare('SELECT id, number, refund, method, to_credit, created_at FROM returns WHERE sale_id = ? ORDER BY id').all(s.id).map((x) => ({ ...x, method: x.to_credit ? 'credit' : x.method, refund: major(x.refund) })),
     items: db.prepare('SELECT l.id, l.item_id, l.name, l.variant, l.unit_price, l.quantity, l.line_total, COALESCE((SELECT SUM(quantity) FROM return_items ri WHERE ri.sale_item_id = l.id), 0) returned FROM sale_items l WHERE l.sale_id = ? ORDER BY l.id').all(s.id)
       .map((l) => ({ ...l, unit_price: major(l.unit_price), line_total: major(l.line_total) })),
     staff: db.prepare('SELECT coalesce(nullif(name, \'\'), username) n FROM users WHERE id = ?').get(s.user_id)?.n ?? '',
@@ -62,19 +67,68 @@ export function storeRouter({ db, audit, getItem }) {
           : toMinor(b.discount.value);
         if (discount > subtotal) throw new HttpError(400, 'The discount is more than the total');
       }
+      // Who is buying: a saved customer, or a name + phone typed in the Customer box (saved for next time).
+      let reason = str(b.discount?.reason, 200);
+      let customerText = str(b.customer, 100);
+      let cust = null;
+      if (b.customer_id) {
+        cust = db.prepare('SELECT * FROM customers WHERE id = ?').get(parseId(b.customer_id));
+        if (!cust) throw new HttpError(400, 'That customer no longer exists');
+        if (!customerText) customerText = [cust.name, cust.phone].filter(Boolean).join(' ');
+      } else if (customerText) {
+        cust = findOrCreateCustomer(db, splitCustomer(customerText));
+      }
+      const loy = loyalty(db);
+      // Points are a discount: each point is worth loy.value.
+      const pointsUsed = Math.max(0, Math.floor(Number(b.use_points) || 0));
+      if (pointsUsed) {
+        if (!cust) throw new HttpError(400, 'Choose the customer to use their points');
+        if (!loy.on) throw new HttpError(400, 'Loyalty points are switched off');
+        if (pointsUsed > cust.points) throw new HttpError(409, `${cust.name || 'This customer'} has only ${cust.points} points`);
+        const worth = pointsUsed * loy.value;
+        if (discount + worth > subtotal) throw new HttpError(400, 'Those points are worth more than the total. Use fewer points.');
+        discount += worth;
+        reason = [reason, `${pointsUsed} points`].filter(Boolean).join(', ');
+      }
       const total = subtotal - discount;
+      // Store credit and gift cards pay part (or all) of the total; the payment method covers the rest.
+      let creditUsed = 0;
+      if (Number(b.use_credit) > 0) {
+        if (!cust) throw new HttpError(400, 'Choose the customer to use their store credit');
+        creditUsed = Math.min(toMinor(b.use_credit), total);
+        if (creditUsed > cust.credit) throw new HttpError(409, `${cust.name || 'This customer'} has only Rs ${major(cust.credit)} store credit`);
+      }
+      let gift = null, giftUsed = 0;
+      if (b.gift_code) {
+        gift = db.prepare('SELECT * FROM gift_cards WHERE code = ?').get(str(b.gift_code, 40).toUpperCase().replace(/\s/g, ''));
+        if (!gift || !gift.active) throw new HttpError(400, 'Gift card not found');
+        const want = b.gift_amount === undefined || b.gift_amount === '' || b.gift_amount === null ? gift.balance : toMinor(b.gift_amount);
+        giftUsed = Math.min(want, gift.balance, total - creditUsed);
+        if (giftUsed <= 0) throw new HttpError(400, gift.balance ? 'Nothing left to pay with the gift card' : 'This gift card has nothing left on it');
+      }
+      const toPay = total - creditUsed - giftUsed;
       let cashGiven = null;
       if (b.payment === 'cash' && b.cash_given !== undefined && b.cash_given !== '' && b.cash_given !== null) {
         cashGiven = toMinor(b.cash_given);
-        if (cashGiven < total) throw new HttpError(400, 'The cash given is less than the total');
+        if (cashGiven < toPay) throw new HttpError(400, 'The cash given is less than the total');
       }
+      const pointsEarned = cust && loy.on ? Math.floor(total / loy.per) : 0;
       const id = Number(db.prepare(
-        `INSERT INTO sales (number, user_id, payment, subtotal, discount, total, cash_given, discount_reason, note, customer, client_ref)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO sales (number, user_id, payment, subtotal, discount, total, cash_given, discount_reason, note, customer, client_ref,
+                            customer_id, credit_used, gift_used, gift_card_id, points_used, points_earned)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run('TMP-' + crypto.randomUUID(), req.user.id, b.payment, subtotal, discount, total, cashGiven,
-        str(b.discount?.reason, 200), str(b.note, 300), str(b.customer, 100), ref).lastInsertRowid);
+        reason, str(b.note, 300), customerText, ref, cust?.id ?? null, creditUsed, giftUsed, gift?.id ?? null, pointsUsed, pointsEarned).lastInsertRowid);
       const number = `S-${String(id).padStart(6, '0')}`;
       db.prepare('UPDATE sales SET number = ? WHERE id = ?').run(number, id);
+      const who = { saleId: id, userId: req.user.id };
+      if (pointsUsed) ledger(db, cust.id, 'points', -pointsUsed, `Used on ${number}`, who);
+      if (pointsEarned) ledger(db, cust.id, 'points', pointsEarned, `Earned on ${number}`, who);
+      if (creditUsed) ledger(db, cust.id, 'credit', -creditUsed, `Paid ${number}`, who);
+      if (giftUsed) {
+        const done = db.prepare('UPDATE gift_cards SET balance = balance - ? WHERE id = ? AND balance >= ?').run(giftUsed, gift.id, giftUsed);
+        if (!done.changes) throw new HttpError(409, 'The gift card balance changed. Try again.');
+      }
       for (const l of lines) {
         db.prepare('INSERT INTO sale_items (sale_id, item_id, name, variant, unit_price, unit_cost, quantity, line_total) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
           .run(id, l.item.id, l.item.name, variantOf(l.item), l.price, l.item.cost ?? null, l.qty, l.total);
@@ -112,6 +166,14 @@ export function storeRouter({ db, audit, getItem }) {
       if (!s) throw new HttpError(404, 'Sale not found');
       if (s.status === 'void') throw new HttpError(409, 'This sale is already cancelled');
       db.prepare("UPDATE sales SET status = 'void' WHERE id = ?").run(id);
+      // Give back what was used to pay, and take back the points it earned.
+      const who = { saleId: id, userId: req.user.id };
+      if (s.customer_id && db.prepare('SELECT 1 FROM customers WHERE id = ?').get(s.customer_id)) {
+        if (s.points_used) ledger(db, s.customer_id, 'points', s.points_used, `${s.number} cancelled`, who);
+        if (s.points_earned) ledger(db, s.customer_id, 'points', -s.points_earned, `${s.number} cancelled`, { ...who, clamp: true });
+        if (s.credit_used) ledger(db, s.customer_id, 'credit', s.credit_used, `${s.number} cancelled`, who);
+      }
+      if (s.gift_used && s.gift_card_id) db.prepare('UPDATE gift_cards SET balance = balance + ? WHERE id = ?').run(s.gift_used, s.gift_card_id);
       for (const l of db.prepare('SELECT * FROM sale_items WHERE sale_id = ? AND item_id IS NOT NULL').all(id)) {
         if (!getItem.get(l.item_id)) continue;
         db.prepare(`UPDATE items SET quantity = quantity + ?, updated_at = ${NOW} WHERE id = ?`).run(l.quantity, l.item_id);
@@ -124,15 +186,26 @@ export function storeRouter({ db, audit, getItem }) {
 
   // ---- End of day ----
   const daySummary = (day) => {
-    const by = db.prepare(`SELECT payment, COUNT(*) n, SUM(total) total FROM sales WHERE status = 'done' AND ${localDay('created_at')} = ? GROUP BY payment`).all(day);
+    // Money taken by each method: the sale total minus what store credit and gift cards paid.
+    const by = db.prepare(`SELECT payment, COUNT(*) n, SUM(total - credit_used - gift_used) total, SUM(credit_used) credit, SUM(gift_used) gift
+      FROM sales WHERE status = 'done' AND ${localDay('created_at')} = ? GROUP BY payment`).all(day);
     const get = (p) => by.find((x) => x.payment === p) ?? { n: 0, total: 0 };
-    const ref = db.prepare(`SELECT method, SUM(refund) t FROM returns WHERE ${localDay('created_at')} = ? GROUP BY method`).all(day);
+    const ref = db.prepare(`SELECT method, SUM(refund) t FROM returns WHERE to_credit = 0 AND ${localDay('created_at')} = ? GROUP BY method`).all(day);
     const refund = (m) => ref.find((x) => x.method === m)?.t ?? 0;
+    const credited = db.prepare(`SELECT COALESCE(SUM(refund), 0) t FROM returns WHERE to_credit = 1 AND ${localDay('created_at')} = ?`).get(day).t;
+    const gifts = db.prepare(`SELECT method, SUM(initial) t FROM gift_cards WHERE method <> 'free' AND ${localDay('created_at')} = ? GROUP BY method`).all(day);
+    const giftIn = (m) => gifts.find((x) => x.method === m)?.t ?? 0;
+    const tillOut = db.prepare(`SELECT COALESCE(SUM(amount), 0) t FROM (
+        SELECT amount, created_at FROM expenses WHERE from_till = 1 UNION ALL SELECT amount, created_at FROM supplier_payments WHERE from_till = 1
+      ) WHERE ${localDay('created_at')} = ?`).get(day).t;
     return {
-      refunds: major(ref.reduce((n, x) => n + x.t, 0)), cash_refunds: major(refund('cash')),
-      cash_in_drawer: major(get('cash').total - refund('cash')),
+      refunds: major(ref.reduce((n, x) => n + x.t, 0)), cash_refunds: major(refund('cash')), credit_refunds: major(credited),
+      gift_cards_sold: major(gifts.reduce((n, x) => n + x.t, 0)), gift_cards_cash: major(giftIn('cash')),
+      paid_from_till: major(tillOut),
+      paid_by_credit: major(by.reduce((n, x) => n + (x.credit ?? 0), 0)), paid_by_gift: major(by.reduce((n, x) => n + (x.gift ?? 0), 0)),
+      cash_in_drawer: major(get('cash').total - refund('cash') + giftIn('cash') - tillOut),
       day, sales: by.reduce((n, x) => n + x.n, 0), total: major(by.reduce((n, x) => n + x.total, 0)),
-      cash: major(get('cash').total), qr: major(get('qr').total), card: major(get('card').total),
+      cash: major(get('cash').total), qr: major(get('qr').total + giftIn('qr')), card: major(get('card').total + giftIn('card')),
       closes: db.prepare('SELECT c.*, coalesce(nullif(u.name, \'\'), u.username) staff FROM cash_closes c LEFT JOIN users u ON u.id = c.user_id WHERE c.day = ? ORDER BY c.id DESC').all(day)
         .map((c) => ({ ...c, expected: major(c.expected), counted: major(c.counted), difference: major(c.counted - c.expected) })),
     };
@@ -183,8 +256,13 @@ export function storeRouter({ db, audit, getItem }) {
               COALESCE(SUM(CASE WHEN cost IS NULL AND quantity > 0 THEN 1 ELSE 0 END), 0) missing_cost
        FROM items`,
     ).get();
+    const spent = db.prepare('SELECT category, SUM(amount) t FROM expenses WHERE day >= ? GROUP BY category ORDER BY t DESC').all(from);
+    const spentTotal = spent.reduce((n, x) => n + x.t, 0);
+    const total = sum(lines);
     res.json({
-      days, from, discounts: major(discounts), total: sum(lines),
+      days, from, discounts: major(discounts), total,
+      expenses: { total: major(spentTotal), by_category: spent.map((x) => ({ category: x.category, total: major(x.t) })) },
+      net_profit: major(Math.round(total.profit * 100) - spentTotal),
       by_class: classes.map((c) => ({ class: c, ...sum(lines.filter((x) => (x.cls || 'Unclassified') === c)) })).sort((a, b) => b.revenue - a.revenue),
       stock: { at_cost: major(stock.at_cost), at_price: major(stock.at_price), items_missing_cost: stock.missing_cost },
     });
@@ -317,15 +395,33 @@ export function storeRouter({ db, audit, getItem }) {
       if (s.status === 'done') { shop += s.total; discounts += s.discount; }
     }
     for (const rt of db.prepare(`SELECT * FROM returns WHERE substr(${localDay('created_at')}, 1, 7) = ? ORDER BY id`).all(month)) {
-      out.push([localDayOf(rt.created_at), 'Return', rt.number, rt.reason, '', -major(rt.refund), rt.method, ''].map(esc).join(','));
+      out.push([localDayOf(rt.created_at), rt.to_credit ? 'Return (store credit)' : 'Return', rt.number, rt.reason, '', -major(rt.refund), rt.to_credit ? 'store credit' : rt.method, ''].map(esc).join(','));
       refunds += rt.refund;
     }
     for (const o of db.prepare(`SELECT * FROM orders WHERE currency = 'NPR' AND status <> 'cancelled' AND substr(${localDay('created_at')}, 1, 7) = ? ORDER BY id`).all(month)) {
       out.push([localDayOf(o.created_at), 'Online order', o.number, '', '', major(o.total), o.payment_status, o.contact_name].map(esc).join(','));
       online += o.total;
     }
+    let gifts = 0, spent = 0, suppliers = 0;
+    for (const g of db.prepare(`SELECT * FROM gift_cards WHERE method <> 'free' AND substr(${localDay('created_at')}, 1, 7) = ? ORDER BY id`).all(month)) {
+      out.push([localDayOf(g.created_at), 'Gift card sold (not a sale yet)', g.code, g.buyer, '', major(g.initial), g.method, ''].map(esc).join(','));
+      gifts += g.initial;
+    }
+    const admin = req.user.role === 'admin';
+    if (admin) {
+      for (const e of db.prepare(`SELECT * FROM expenses WHERE substr(day, 1, 7) = ? ORDER BY day, id`).all(month)) {
+        out.push([e.day, `Expense: ${e.category}`, '', e.note, '', -major(e.amount), e.method + (e.from_till ? ' (from till)' : ''), ''].map(esc).join(','));
+        spent += e.amount;
+      }
+      for (const p of db.prepare(`SELECT p.*, s.name supplier FROM supplier_payments p JOIN suppliers s ON s.id = p.supplier_id WHERE substr(${localDay('p.created_at')}, 1, 7) = ? ORDER BY p.id`).all(month)) {
+        out.push([localDayOf(p.created_at), 'Paid supplier', '', `${p.supplier}${p.note ? `: ${p.note}` : ''}`, '', -major(p.amount), p.method + (p.from_till ? ' (from till)' : ''), ''].map(esc).join(','));
+        suppliers += p.amount;
+      }
+    }
     out.push('', ['Summary', month].join(','), ['Shop sales (after discounts)', major(shop)].join(','), ['Discounts given', major(discounts)].join(','),
-      ['Refunds', -major(refunds)].join(','), ['Online orders', major(online)].join(','), ['Total', major(shop - refunds + online)].join(','));
+      ['Refunds', -major(refunds)].join(','), ['Online orders', major(online)].join(','), ['Total sales', major(shop - refunds + online)].join(','),
+      ['Gift cards sold (money in, counted as sales when spent)', major(gifts)].join(','),
+      ...(admin ? [['Expenses', -major(spent)].join(','), ['Paid to suppliers', -major(suppliers)].join(',')] : []));
     audit(req, 'export.month', 'report', month, {});
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="ronin-${month}.csv"`);
@@ -346,62 +442,11 @@ export function storeRouter({ db, audit, getItem }) {
       suggest: Math.max(1, (i.reorder_level || 2) * 2 - Math.max(0, i.quantity)), supplier: i.supplier ?? '', supplier_phone: i.supplier_phone ?? '' })));
   });
 
-  // ---- Customers: everyone who bought, from shop sales (customer box) and online orders ----
-  const keyOf = (name, phone) => {
-    const digits = String(phone ?? '').replace(/\D/g, '');
-    if (digits.length >= 7) return 'p' + digits.slice(-10);
-    const n = String(name ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
-    return n ? 'n' + n : null;
-  };
-  const splitCustomer = (text) => {
-    const t = String(text ?? '');
-    const phone = (t.match(/\+?\d[\d\s-]{6,}\d/) ?? [''])[0];
-    return { name: t.replace(phone, '').replace(/[,;/]+/g, ' ').trim(), phone: phone.replace(/[\s-]/g, '') };
-  };
-  const allPurchases = () => {
-    const out = [];
-    for (const s of db.prepare("SELECT id, number, customer, total, status, created_at FROM sales WHERE customer <> ''").all()) {
-      const c = splitCustomer(s.customer);
-      out.push({ key: keyOf(c.name, c.phone), name: c.name, phone: c.phone, email: '', kind: 'shop', id: s.id, number: s.number, total: s.status === 'done' ? s.total : 0, status: s.status, at: s.created_at });
-    }
-    for (const o of db.prepare("SELECT id, number, contact_name, contact_phone, contact_email, total, currency, status, created_at FROM orders WHERE currency = 'NPR'").all()) {
-      out.push({ key: keyOf(o.contact_name, o.contact_phone), name: o.contact_name, phone: o.contact_phone, email: o.contact_email, kind: 'online', id: o.id, number: o.number, total: o.status === 'cancelled' ? 0 : o.total, status: o.status, at: o.created_at });
-    }
-    return out.filter((x) => x.key);
-  };
-  r.get('/customers', (req, res) => {
-    const q = str(req.query.q, 60).toLowerCase();
-    const by = new Map();
-    for (const p of allPurchases()) {
-      const c = by.get(p.key) ?? { key: p.key, name: '', phone: '', email: '', visits: 0, spent: 0, last: '' };
-      c.name ||= p.name; c.phone ||= p.phone; c.email ||= p.email;
-      c.visits++; c.spent += p.total; if (p.at > c.last) c.last = p.at;
-      by.set(p.key, c);
-    }
-    let list = [...by.values()];
-    if (q) list = list.filter((c) => [c.name, c.phone, c.email].some((v) => String(v).toLowerCase().includes(q)));
-    list.sort((a, b) => b.last.localeCompare(a.last));
-    res.json(list.slice(0, 300).map((c) => ({ ...c, spent: major(c.spent) })));
-  });
-  r.get('/customers/:key', (req, res) => {
-    const key = str(req.params.key, 80);
-    const mine = allPurchases().filter((p) => p.key === key).sort((a, b) => b.at.localeCompare(a.at));
-    if (!mine.length) throw new HttpError(404, 'Customer not found');
-    const lines = (p) => p.kind === 'shop'
-      ? db.prepare('SELECT name, variant, quantity FROM sale_items WHERE sale_id = ?').all(p.id)
-      : db.prepare('SELECT name, variant, quantity FROM order_items WHERE order_id = ?').all(p.id);
-    res.json({
-      key, name: mine.find((p) => p.name)?.name ?? '', phone: mine.find((p) => p.phone)?.phone ?? '', email: mine.find((p) => p.email)?.email ?? '',
-      spent: major(mine.reduce((n, p) => n + p.total, 0)),
-      purchases: mine.map((p) => ({ kind: p.kind, id: p.id, number: p.number, total: major(p.total), status: p.status, at: p.at, items: lines(p) })),
-    });
-  });
-
   // ---- Returns and exchanges ----
   r.post('/returns', (req, res) => {
     const b = req.body ?? {};
     const ref = typeof b.client_ref === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(b.client_ref) ? b.client_ref : null;
-    if (!PAY.includes(b.method)) throw new HttpError(400, 'Choose how the money goes back');
+    if (!PAY.includes(b.method) && b.method !== 'credit') throw new HttpError(400, 'Choose how the money goes back');
     if (!Array.isArray(b.items) || !b.items.length) throw new HttpError(400, 'Choose what is coming back');
     const out = tx(db, () => {
       const dup = ref && db.prepare('SELECT * FROM returns WHERE client_ref = ?').get(ref);
@@ -422,10 +467,24 @@ export function storeRouter({ db, audit, getItem }) {
         lines.push({ l, qty, refund: paidEach * qty, restock: raw.restock === false ? 0 : 1 });
       }
       const refund = lines.reduce((n, x) => n + x.refund, 0);
-      const id = Number(db.prepare('INSERT INTO returns (number, sale_id, method, refund, reason, user_id, client_ref) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .run('TMP-' + crypto.randomUUID(), sale.id, b.method, refund, str(b.reason, 200), req.user.id, ref).lastInsertRowid);
+      // Store credit goes to the customer on the receipt (or the one chosen now); no money leaves the till.
+      let cust = sale.customer_id ? db.prepare('SELECT * FROM customers WHERE id = ?').get(sale.customer_id) : null;
+      if (b.method === 'credit' && !cust) {
+        cust = b.customer_id ? db.prepare('SELECT * FROM customers WHERE id = ?').get(parseId(b.customer_id)) : findOrCreateCustomer(db, splitCustomer(str(b.customer, 100)));
+        if (!cust) throw new HttpError(400, 'Type the customer\'s name and phone number to give store credit');
+      }
+      const toCredit = b.method === 'credit' ? 1 : 0;
+      const id = Number(db.prepare('INSERT INTO returns (number, sale_id, method, refund, reason, user_id, client_ref, to_credit) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .run('TMP-' + crypto.randomUUID(), sale.id, toCredit ? 'cash' : b.method, refund, str(b.reason, 200), req.user.id, ref, toCredit).lastInsertRowid);
       const number = `RT-${String(id).padStart(6, '0')}`;
       db.prepare('UPDATE returns SET number = ? WHERE id = ?').run(number, id);
+      if (cust) {
+        const who = { saleId: sale.id, returnId: id, userId: req.user.id };
+        if (toCredit) ledger(db, cust.id, 'credit', refund, `Return ${number}`, who);
+        // Points earned on what came back are taken back (never below zero).
+        const loy = loyalty(db);
+        if (sale.points_earned && loy.per) ledger(db, cust.id, 'points', -Math.floor(refund / loy.per), `Return ${number}`, { ...who, clamp: true });
+      }
       for (const x of lines) {
         db.prepare('INSERT INTO return_items (return_id, sale_item_id, item_id, name, variant, quantity, refund, unit_cost, restock) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
           .run(id, x.l.id, x.l.item_id, x.l.name, x.l.variant, x.qty, x.refund, x.l.unit_cost, x.restock);
@@ -437,7 +496,7 @@ export function storeRouter({ db, audit, getItem }) {
       return { ret: db.prepare('SELECT * FROM returns WHERE id = ?').get(id), dup: false };
     });
     if (!out.dup) audit(req, 'sale.return', 'sale', out.ret.sale_id, { number: out.ret.number, refund: major(out.ret.refund) });
-    res.status(out.dup ? 200 : 201).json({ ...out.ret, refund: major(out.ret.refund), sale: saleOut(getSale(out.ret.sale_id)) });
+    res.status(out.dup ? 200 : 201).json({ ...out.ret, method: out.ret.to_credit ? 'credit' : out.ret.method, refund: major(out.ret.refund), sale: saleOut(getSale(out.ret.sale_id)) });
   });
 
   // ---- Deliveries from suppliers ----

@@ -97,3 +97,6 @@ if (localStorage.getItem('backup-pc') === '1') import('/backup.js');
   });
   window.addEventListener('online', fire);
 }
+
+// Shop-wide display choices (date style, loyalty), kept for every page.
+fetch('/api/store/display').then((r) => (r.ok ? r.json() : null)).then((d) => { if (d) localStorage.setItem('display', JSON.stringify(d)); }).catch(() => {});

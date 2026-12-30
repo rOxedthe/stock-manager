@@ -22,8 +22,8 @@
   <main id="main" class="wide">
     <section class="panel">
       <p class="muted">Everyone who bought from you: from the Customer box on shop sales (type a name and phone there) and from online orders. The same phone number is the same customer.</p>
-      <input id="cuSearch" type="search" placeholder="Search name, phone or email" autocomplete="off">
-      <div class="table-wrap"><table class="import-table cu-table"><thead><tr><th>Customer</th><th>Phone</th><th>Visits</th><th>Spent</th><th>Last bought</th></tr></thead><tbody id="cuRows"></tbody></table></div>
+      <div class="row flush"><input id="cuSearch" class="grow" type="search" placeholder="Search name, phone or email" autocomplete="off"><button type="button" class="btn" id="cuNew">Add customer</button></div>
+      <div class="table-wrap"><table class="import-table cu-table"><thead><tr><th>Customer</th><th>Phone</th><th>Visits</th><th>Spent</th><th>Last bought</th><th>Points</th><th>Credit</th></tr></thead><tbody id="cuRows"></tbody></table></div>
     </section>
   </main>
   <section id="cuSheet" class="sheet" hidden aria-modal="true" role="dialog" aria-labelledby="cuTitle">
@@ -31,6 +31,26 @@
       <div class="sheet-head"><button type="button" class="btn ghost" data-close>Back</button><h2 id="cuTitle">Customer</h2><span></span></div>
       <p id="cuInfo"></p>
       <div class="row"><a class="btn grow" id="cuCall">Call</a><a class="btn grow" id="cuWhats" target="_blank" rel="noopener">WhatsApp</a></div>
+      <form id="cuEdit" class="cu-edit" hidden>
+        <div class="row">
+          <label class="field grow">Name <input id="ceName" maxlength="100"></label>
+          <label class="field grow">Phone <input id="cePhone" maxlength="25" type="tel"></label>
+        </div>
+        <label class="field">Note <input id="ceNote" maxlength="500" placeholder="e.g. Likes size L, black"></label>
+        <button class="btn" type="submit">Save details</button>
+      </form>
+      <form id="cuAdjust" class="cu-edit admin-only" hidden>
+        <h3>Give or take points / store credit</h3>
+        <div class="row">
+          <label class="field grow">What <select id="caKind"><option value="points">Points</option><option value="credit">Store credit (Rs)</option></select></label>
+          <label class="field grow">How much (minus to take) <input id="caDelta" type="number" step="1" required></label>
+        </div>
+        <label class="field">Reason <input id="caReason" maxlength="200" required placeholder="e.g. Birthday gift"></label>
+        <button class="btn" type="submit">Save</button>
+      </form>
+      <h3 id="cuHistHead" hidden>Points and credit history</h3>
+      <ul id="cuHist" class="plain-list stack"></ul>
+      <h3>Purchases</h3>
       <ul id="cuBuys" class="sales-list"></ul>
     </div>
   </section>

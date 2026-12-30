@@ -1,5 +1,5 @@
 // Dashboard: reorder list, best/slow sellers, dead stock, sales by staff, monthly report.
-import { $, el, api, toast } from '/common.js';
+import { $, el, api, toast, fmtDate } from '/common.js';
 
 const rs = (n) => 'Rs ' + Math.round(n ?? 0).toLocaleString('en-IN');
 const days = () => Number(document.querySelector('.range button[data-days][aria-pressed="true"]')?.dataset.days) || 30;
@@ -32,7 +32,7 @@ async function loadInsights() {
   const worth = d.dead.reduce((n, x) => n + x.value_at_price, 0);
   $('#deadInfo').textContent = d.dead.length ? `${d.dead.length} items, worth ${rs(worth)} at selling price, have not sold in ${d.dead_days} days. Consider a discount.` : `No dead stock: everything on the shelf has sold in the last ${d.dead_days} days, or is newer than that.`;
   $('#insDead').closest('.table-wrap').hidden = !d.dead.length;
-  $('#insDead').replaceChildren(...d.dead.slice(0, 50).map((x) => el('tr', {}, cell(x.name), cell(x.quantity), cell(x.last_sold ? new Date(x.last_sold).toLocaleDateString() : 'never'),
+  $('#insDead').replaceChildren(...d.dead.slice(0, 50).map((x) => el('tr', {}, cell(x.name), cell(x.quantity), cell(x.last_sold ? fmtDate(x.last_sold) : 'never'),
     cell(rs(x.value_at_price)), cell(x.value_at_cost == null ? '-' : rs(x.value_at_cost), 'admin-only-cell'))));
   $('#insStaff').replaceChildren(...(d.staff.length ? d.staff.map((x) => el('tr', {}, cell(x.who), cell(x.sales), cell(rs(x.total)), cell(rs(x.discounts)))) : [empty(4, 'No shop sales in this period.')]));
 }

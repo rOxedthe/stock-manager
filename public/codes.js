@@ -1,4 +1,4 @@
-import { $, el, api, toast } from '/common.js';
+import { $, el, api, toast, fmtDate } from '/common.js';
 
 async function loadCodes() {
   let list;
@@ -6,7 +6,7 @@ async function loadCodes() {
   $('#codeList').replaceChildren(...(list.length ? list.map((d) => {
     const what = d.kind === 'percent' ? `${d.value}% off` : `Rs ${d.value} off`;
     const rules = [d.min_total ? `orders of Rs ${d.min_total}+` : '', d.max_uses ? `used ${d.uses} of ${d.max_uses}` : `used ${d.uses} time${d.uses === 1 ? '' : 's'}`,
-      d.ends_at ? `until ${new Date(d.ends_at).toLocaleDateString()}` : ''].filter(Boolean).join(' · ');
+      d.ends_at ? `until ${fmtDate(d.ends_at)}` : ''].filter(Boolean).join(' · ');
     const btn = el('button', { type: 'button', className: 'btn', textContent: d.active ? 'Turn off' : 'Turn on' });
     btn.addEventListener('click', async () => {
       try { await api(`/api/discounts/${d.id}`, { method: 'PATCH', body: { active: !d.active } }); loadCodes(); } catch (e) { toast(e.message); }

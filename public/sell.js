@@ -1,5 +1,5 @@
 // Quick Sale: find or scan items, take payment, receipt, end-of-day cash close.
-import { $, el, api, toast, showError, newRef, signOut } from '/common.js';
+import { $, el, api, toast, showError, newRef, signOut, fmtDateTime } from '/common.js';
 import { scanCode } from '/camera.js';
 
 const rs = (n) => 'Rs ' + (Math.round(n * 100) / 100).toLocaleString('en-IN');
@@ -55,12 +55,57 @@ function add(item) {
   if (line) line.qty++; else cart.push({ item, qty: 1, price: item.prices?.NPR ?? '' });
   renderCart();
 }
+// Same order as the server: discount, then points (a discount), then store credit, then gift card; the rest is paid now.
+let display = { loyalty: { on: false, per: 100, value: 1 } };
+let cust = null; // saved customer found by phone
+let gift = null; // gift card checked by code
 function totals() {
   const sub = cart.reduce((n, l) => n + (Number(l.price) || 0) * l.qty, 0);
   const v = Number($('#discValue').value) || 0;
   const disc = Math.min(sub, $('#discType').value === 'percent' ? Math.round(sub * Math.min(v, 100)) / 100 : v);
-  return { sub, disc, total: sub - disc };
+  const pts = cust && display.loyalty.on ? Math.min(Math.max(0, Math.floor(Number($('#usePoints').value) || 0)), cust.points) : 0;
+  const ptsWorth = Math.min(pts * display.loyalty.value, sub - disc);
+  const total = sub - disc - ptsWorth;
+  const credit = cust && $('#useCredit').checked ? Math.min(cust.credit, total) : 0;
+  const giftUsed = gift ? Math.min(gift.balance, total - credit) : 0;
+  return { sub, disc, pts, ptsWorth, total, credit, gift: giftUsed, toPay: Math.round((total - credit - giftUsed) * 100) / 100 };
 }
+let custTimer;
+async function findCustomer() {
+  const text = $('#customer').value;
+  const digits = text.replace(/\D/g, '');
+  if (digits.length < 7) { cust = null; renderCust(); return; }
+  try { cust = await api(`/api/store/customers/find?phone=${encodeURIComponent(digits)}`); } catch { cust = null; }
+  renderCust();
+}
+function renderCust() {
+  $('#custCard').hidden = !cust;
+  if (cust) {
+    $('#custLine').textContent = `${cust.name || 'Saved customer'} · ${cust.phone}` + (display.loyalty.on ? ` · ${cust.points} points (worth ${rs(cust.points * display.loyalty.value)})` : '') + (cust.credit ? ` · ${rs(cust.credit)} store credit` : '');
+    $('#pointsRow').hidden = !display.loyalty.on || !cust.points;
+    $('#creditRow').hidden = !cust.credit;
+    $('#creditLabel').textContent = `Pay with store credit (${rs(cust.credit)})`;
+  } else { $('#usePoints').value = ''; $('#useCredit').checked = false; }
+  renderTotals();
+}
+$('#customer').addEventListener('input', () => { clearTimeout(custTimer); custTimer = setTimeout(findCustomer, 350); });
+$('#usePoints').addEventListener('input', renderTotals);
+$('#useCredit').addEventListener('change', renderTotals);
+$('#allPoints').addEventListener('click', () => { if (cust) { $('#usePoints').value = cust.points; renderTotals(); } });
+$('#giftCheck').addEventListener('click', async () => {
+  const code = $('#giftCode').value.trim();
+  gift = null;
+  if (!code) { $('#giftLine').textContent = ''; return renderTotals(); }
+  try {
+    const g = await api(`/api/store/gift-cards/${encodeURIComponent(code)}`);
+    if (!g.active) $('#giftLine').textContent = `${g.code} is switched off.`;
+    else if (!g.balance) $('#giftLine').textContent = `${g.code} has nothing left on it.`;
+    else { gift = g; $('#giftLine').textContent = `${g.code}: ${rs(g.balance)} left`; }
+  } catch (e) { $('#giftLine').textContent = e.message; }
+  renderTotals();
+});
+$('#giftCode').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#giftCheck').click(); } });
+api('/api/store/display').then((d) => { display = d; renderCust(); }).catch(() => {});
 function renderCart() {
   saveDraft();
   $('#cart').replaceChildren(...cart.map((l, idx) => {
@@ -81,17 +126,21 @@ function renderCart() {
 function renderTotals() {
   const t = totals();
   $('#tSub').textContent = rs(t.sub); $('#tDisc').textContent = t.disc ? '- ' + rs(t.disc) : rs(0); $('#tTotal').textContent = rs(t.total);
+  $('#tPointsRow').hidden = !t.pts; $('#tPoints').textContent = `- ${rs(t.ptsWorth)} (${t.pts} points)`;
+  $('#tCreditRow').hidden = !t.credit; $('#tCredit').textContent = '- ' + rs(t.credit);
+  $('#tGiftRow').hidden = !t.gift; $('#tGift').textContent = '- ' + rs(t.gift);
+  $('#tPayRow').hidden = !t.credit && !t.gift; $('#tPay').textContent = rs(t.toPay);
   const given = Number($('#cashGiven').value);
-  $('#tChange').textContent = pay === 'cash' && $('#cashGiven').value !== '' ? (given >= t.total ? rs(given - t.total) : 'Not enough') : '-';
-  $('#cashRow').hidden = pay !== 'cash';
-  $('#completeSale').textContent = cart.length ? `Complete sale · ${rs(t.total)}` : 'Complete sale';
+  $('#tChange').textContent = pay === 'cash' && $('#cashGiven').value !== '' ? (given >= t.toPay ? rs(given - t.toPay) : 'Not enough') : '-';
+  $('#cashRow').hidden = pay !== 'cash' || (cart.length > 0 && t.toPay <= 0);
+  $('#completeSale').textContent = cart.length ? `Complete sale · ${rs(t.toPay)}` : 'Complete sale';
   const n = cart.reduce((k, l) => k + l.qty, 0);
   $('#sellJump').hidden = !n;
-  $('#sellJump').textContent = `${n} item${n === 1 ? '' : 's'} · ${rs(t.total)} · Go to payment`;
+  $('#sellJump').textContent = `${n} item${n === 1 ? '' : 's'} · ${rs(t.toPay)} · Go to payment`;
 }
-document.querySelectorAll('.pay button').forEach((b) => b.addEventListener('click', () => {
+document.querySelectorAll('.pay button[data-pay]').forEach((b) => b.addEventListener('click', () => {
   pay = b.dataset.pay;
-  document.querySelectorAll('.pay button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+  document.querySelectorAll('.pay button[data-pay]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
   renderTotals();
 }));
 ['#discValue', '#discType', '#cashGiven'].forEach((s) => $(s).addEventListener('input', renderTotals));
@@ -120,7 +169,7 @@ $('#completeSale').addEventListener('click', async () => {
   if (!cart.length) return showError($('#sellError'), 'Add at least one item.');
   if (cart.some((l) => l.price === '' || Number(l.price) < 0)) return showError($('#sellError'), 'Every item needs a price.');
   const t = totals();
-  if (pay === 'cash' && $('#cashGiven').value !== '' && Number($('#cashGiven').value) < t.total) return showError($('#sellError'), 'The cash given is less than the total.');
+  if (pay === 'cash' && $('#cashGiven').value !== '' && Number($('#cashGiven').value) < t.toPay) return showError($('#sellError'), 'The cash given is less than the total.');
   const btn = $('#completeSale'); btn.disabled = true;
   try {
     lastSale = await api('/api/store/sales', {
@@ -130,11 +179,14 @@ $('#completeSale').addEventListener('click', async () => {
         cash_given: pay === 'cash' ? $('#cashGiven').value : undefined,
         discount: { type: $('#discType').value, value: $('#discValue').value || 0, reason: $('#discReason').value },
         customer: $('#customer').value, note: $('#saleNote').value, client_ref: ref,
+        customer_id: cust?.id, use_points: t.pts || undefined, use_credit: t.credit || undefined,
+        gift_code: gift && t.gift ? gift.code : undefined, gift_amount: gift && t.gift ? t.gift : undefined,
       },
     });
     showReceipt(lastSale);
     cart.length = 0; ref = newRef();
-    for (const s of ['#discValue', '#discReason', '#cashGiven', '#customer', '#saleNote']) $(s).value = '';
+    for (const s of ['#discValue', '#discReason', '#cashGiven', '#customer', '#saleNote', '#usePoints', '#giftCode']) $(s).value = '';
+    cust = null; gift = null; $('#giftLine').textContent = ''; $('#useCredit').checked = false; $('#giftBox').open = false; renderCust();
     renderCart(); loadItems(); loadDay();
   } catch (e) { showError($('#sellError'), e.message); } finally { btn.disabled = false; }
 });
@@ -142,8 +194,11 @@ $('#completeSale').addEventListener('click', async () => {
 const PAY = { cash: 'Cash', qr: 'QR', card: 'Card' };
 function receiptText(s) {
   const lines = s.items.map((l) => `${l.quantity} x ${l.name}${l.variant ? ` (${l.variant})` : ''}  ${rs(l.line_total)}`);
-  return ['Ronin', `Receipt ${s.number}`, new Date(s.created_at).toLocaleString(), '', ...lines, '',
-    s.discount ? `Discount: -${rs(s.discount)}` : null, `Total: ${rs(s.total)}`, `Paid by ${PAY[s.payment]}`,
+  return ['Ronin', `Receipt ${s.number}`, fmtDateTime(s.created_at), '', ...lines, '',
+    s.discount ? `Discount: -${rs(s.discount)}` : null, `Total: ${rs(s.total)}`,
+    s.credit_used ? `Store credit: -${rs(s.credit_used)}` : null, s.gift_used ? `Gift card: -${rs(s.gift_used)}` : null,
+    s.to_pay > 0 ? `Paid by ${PAY[s.payment]}: ${rs(s.to_pay)}` : null,
+    s.points_earned ? `Points earned: ${s.points_earned}` : null,
     s.change != null ? `Change: ${rs(s.change)}` : null, s.status === 'void' ? 'CANCELLED' : null, '', 'Thank you!'].filter((x) => x !== null).join('\n');
 }
 function showReceipt(s) {
@@ -151,12 +206,16 @@ function showReceipt(s) {
   const row = (a, b, cls = '') => el('div', { className: `rc-row ${cls}` }, el('span', { textContent: a }), el('span', { textContent: b }));
   $('#receipt').replaceChildren(
     el('h3', { textContent: 'Ronin' }),
-    el('p', { className: 'muted', textContent: `Receipt ${s.number} · ${new Date(s.created_at).toLocaleString()}${s.staff ? ` · ${s.staff}` : ''}` }),
+    el('p', { className: 'muted', textContent: `Receipt ${s.number} · ${fmtDateTime(s.created_at)}${s.staff ? ` · ${s.staff}` : ''}` }),
     ...s.items.map((l) => row(`${l.quantity} x ${l.name}${l.variant ? ` (${l.variant})` : ''}`, rs(l.line_total))),
     row('Subtotal', rs(s.subtotal), 'rc-sep'),
     s.discount ? row(`Discount${s.discount_reason ? ` (${s.discount_reason})` : ''}`, '- ' + rs(s.discount)) : '',
     row('Total', rs(s.total), 'rc-total'),
-    row('Paid by', PAY[s.payment]),
+    s.credit_used ? row('Store credit', '- ' + rs(s.credit_used)) : '',
+    s.gift_used ? row(`Gift card${s.gift_code ? ` ${s.gift_code}` : ''}`, '- ' + rs(s.gift_used)) : '',
+    s.to_pay > 0 ? row(`Paid by ${PAY[s.payment]}`, rs(s.to_pay)) : '',
+    s.points_earned ? row('Points earned', String(s.points_earned)) : '',
+    s.customer_info && display.loyalty.on ? row('Points now', String(s.customer_info.points)) : '',
     s.change != null ? row('Change', rs(s.change)) : '',
     s.status === 'void' ? el('p', { className: 'error', textContent: 'This sale was cancelled.' }) : '',
     ...(s.returns ?? []).map((x) => row(`Returned ${x.number}`, '- ' + rs(x.refund), 'rc-ret')),
@@ -183,13 +242,15 @@ async function loadDay() {
     renderSales(sales);
     if (!sales.length) $('#todaySales').replaceChildren(el('li', { className: 'muted', textContent: 'No sales yet today.' }));
     $('#daySummary').textContent += d.refunds ? ` · refunds ${rs(d.refunds)}` : '';
+    $('#daySummary').textContent += d.gift_cards_sold ? ` · gift cards sold ${rs(d.gift_cards_sold)}` : '';
+    $('#daySummary').textContent += d.paid_from_till ? ` · paid out of the till ${rs(d.paid_from_till)}` : '';
     renderCloses(d);
   } catch (e) { toast(e.message); }
 }
 function renderSales(sales) {
     $('#todaySales').replaceChildren(...sales.map((s) => {
       const b = el('button', { type: 'button', className: 'sale-row' + (s.status === 'void' ? ' void' : '') },
-        el('span', { textContent: `${s.number} · ${new Date(s.created_at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` }),
+        el('span', { textContent: `${s.number} · ${fmtDateTime(s.created_at)}` }),
         el('span', { className: 'muted', textContent: s.items.map((l) => `${l.quantity} x ${l.name}`).join(', ') }),
         el('strong', { textContent: (s.status === 'void' ? 'Cancelled · ' : '') + `${rs(s.total)} ${PAY[s.payment]}` }));
       b.addEventListener('click', () => showReceipt(s));
@@ -234,6 +295,7 @@ function openReturn(s) {
 }
 document.querySelectorAll('[data-rpay]').forEach((b) => b.addEventListener('click', () => {
   rpay = b.dataset.rpay;
+  $('#returnCustRow').hidden = !(rpay === 'credit' && !lastSale?.customer_id);
   document.querySelectorAll('[data-rpay]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
 }));
 $('#returnBtn').addEventListener('click', () => openReturn(lastSale));
@@ -245,10 +307,10 @@ $('#returnSave').addEventListener('click', async () => {
   if (!items.length) return showError($('#returnError'), 'Set how many of an item come back.');
   const btn = $('#returnSave'); btn.disabled = true;
   try {
-    const r = await api('/api/store/returns', { method: 'POST', body: { sale_id: lastSale.id, items, method: rpay, reason: $('#returnReason').value, client_ref: rRef.v } });
+    const r = await api('/api/store/returns', { method: 'POST', body: { sale_id: lastSale.id, items, method: rpay, customer: $('#returnCust').value, reason: $('#returnReason').value, client_ref: rRef.v } });
     rRef.v = newRef(); $('#returnReason').value = '';
     showReceipt(r.sale);
-    toast(`Return ${r.number} saved: give back ${rs(r.refund)} by ${PAY[rpay]}`);
+    toast(rpay === 'credit' ? `Return ${r.number} saved: ${rs(r.refund)} added as store credit` : `Return ${r.number} saved: give back ${rs(r.refund)} by ${PAY[rpay]}`);
     loadItems(); loadDay();
   } catch (e) { showError($('#returnError'), e.message); } finally { btn.disabled = false; }
 });
@@ -265,4 +327,29 @@ $('#findSale').addEventListener('keydown', async (e) => {
     renderSales(found);
     toast(`${found.length} receipts found`);
   } catch (err) { toast(err.message); }
+});
+
+// ---- Sell a gift card ----
+let gpay = 'cash', gRef = newRef();
+document.querySelectorAll('[data-gpay]').forEach((b) => b.addEventListener('click', () => {
+  gpay = b.dataset.gpay;
+  document.querySelectorAll('[data-gpay]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+}));
+$('#sellGift').addEventListener('click', () => {
+  $('#giftForm').hidden = false; $('#giftDone').hidden = true; $('#giftForm').reset(); $('#giftError').hidden = true;
+  $('#giftSheet').hidden = false; $('#gAmount').focus();
+});
+$('#giftSheet [data-close]').addEventListener('click', () => { $('#giftSheet').hidden = true; });
+$('#giftForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('#giftError').hidden = true;
+  try {
+    const g = await api('/api/store/gift-cards', { method: 'POST', body: { amount: $('#gAmount').value, method: gpay, buyer: $('#gBuyer').value, note: $('#gNote').value, client_ref: gRef } });
+    gRef = newRef();
+    $('#gCodeOut').textContent = g.code;
+    $('#gPrint').href = `/invoice.html?gift=${g.id}`;
+    $('#gWhats').href = 'https://wa.me/?text=' + encodeURIComponent(`Ronin gift card\nCode: ${g.code}\nValue: ${rs(g.balance)}\nShow this code at the shop to pay.`);
+    $('#giftForm').hidden = true; $('#giftDone').hidden = false;
+    loadDay();
+  } catch (err) { $('#giftError').textContent = err.message; $('#giftError').hidden = false; }
 });
