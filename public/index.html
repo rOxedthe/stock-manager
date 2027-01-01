@@ -247,7 +247,7 @@
     <div class="sheet-body">
       <div class="sheet-head">
         <button type="button" class="btn ghost" data-close>Close</button>
-        <h2 id="importTitle">Import from Excel</h2>
+        <h2 id="importTitle">Import from Excel or Google Sheets</h2>
         <span></span>
       </div>
 
@@ -255,7 +255,8 @@
         <li>
           <h3>Get the columns right</h3>
           <p class="muted">The first row is the headings. Only <strong>Name</strong> is required. One row per size / colour. Rows with the same Name become one product.</p>
-          <p class="cols">Name · Class · Subclass · Size · Colour · Quantity · Price NPR · Price USD · Price INR · SKU · Barcode · Low stock level · In shop · Notes · Photo</p>
+          <p class="cols">Name · Class · Subclass · Size · Colour · Quantity · Price NPR · Cost NPR · Price USD · Price INR · SKU · Barcode · Low stock level · In shop · Notes · Photo</p>
+          <p class="muted"><strong>Price NPR</strong> is what you sell it for. <strong>Cost NPR</strong> is what you paid for one piece; only admins' imports save it, and staff never see it.</p>
           <div class="row">
             <a class="btn" href="/stock-import-template.csv" download>Download template</a>
             <button type="button" class="btn" id="copyPrompt">Copy Claude prompt</button>
@@ -272,6 +273,10 @@
             <input id="importFile" type="file" accept=".xlsx,.csv,.tsv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" hidden>
           </label>
           <p id="importFileName" class="muted center"></p>
+          <label class="field">…or paste a Google Sheets link
+            <input id="importUrl" type="url" inputmode="url" autocomplete="off" placeholder="https://docs.google.com/spreadsheets/d/...">
+          </label>
+          <p class="muted">In Google Sheets press Share and set General access to "Anyone with the link" (Viewer). The link reads the tab it was copied from.</p>
           <label class="field">…or paste the table (from Excel, Google Sheets or Claude)
             <textarea id="importText" rows="4" placeholder="Name, Size, Colour, Quantity, Price NPR&#10;Ronin Hoodie, M, Black, 5, 3500"></textarea>
           </label>
@@ -292,7 +297,7 @@
         <p id="importSummary" class="import-summary"></p>
         <div class="table-wrap">
           <table class="import-table">
-            <thead><tr><th>Row</th><th>Name</th><th>Size</th><th>Colour</th><th>Qty</th><th>NPR</th><th>Photo</th><th>Status</th></tr></thead>
+            <thead><tr><th>Row</th><th>Name</th><th>Size</th><th>Colour</th><th>Qty</th><th>NPR</th><th id="importCostHead" hidden>Cost</th><th>Photo</th><th>Status</th></tr></thead>
             <tbody id="importRows"></tbody>
           </table>
         </div>
