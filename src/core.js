@@ -679,7 +679,28 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
   };
   const stem = (n) => String(n ?? '').toLowerCase().trim().replace(/\.[a-z0-9]{2,5}$/, '');
 
-  stock.post('/import', importUpload.fields([{ name: 'file', maxCount: 1 }, { name: 'photos', maxCount: 500 }]), (req, res) => {
+  // A Google Sheets link: fetched from Google as .xlsx (first tab, keeps pictures) or, when the
+  // link points at a tab (gid=), as that tab's CSV. Only docs.google.com is ever contacted.
+  async function fetchGoogleSheet(link) {
+    const m = String(link).match(/docs\.google\.com\/spreadsheets\/d\/(?:e\/)?([\w-]{20,})/);
+    if (!m) throw new HttpError(400, 'That is not a Google Sheets link. Open the sheet and copy the address from the browser bar.');
+    const gid = String(link).match(/[#&?]gid=(\d+)/)?.[1];
+    const url = `https://docs.google.com/spreadsheets/d/${m[1]}/export?format=${gid ? `csv&gid=${gid}` : 'xlsx'}`;
+    let r;
+    try { r = await fetchFn(url, { redirect: 'follow', signal: AbortSignal.timeout(20000) }); }
+    catch { throw new HttpError(502, 'Could not reach Google Sheets. Try again, or download the sheet as .xlsx and choose the file.'); }
+    const type = r.headers.get('content-type') || '';
+    if (!r.ok || type.includes('text/html')) throw new HttpError(400, 'Google did not let us read this sheet. In the sheet press Share, set General access to "Anyone with the link" (Viewer), then try again.');
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (buf.length > 20 * 1024 * 1024) throw new HttpError(413, 'That sheet is too big (over 20 MB). Split it into two.');
+    return buf;
+  }
+  const readSheetBuffer = (buf) => {
+    if (buf.subarray(0, 4).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0]))) throw new HttpError(400, 'This is an old .xls file. In Excel choose File > Save As > Excel Workbook (.xlsx), then import that.');
+    return buf[0] === 0x50 && buf[1] === 0x4b ? readXlsx(buf) : readDelimited(buf.toString('utf8'));
+  };
+
+  stock.post('/import', importUpload.fields([{ name: 'file', maxCount: 1 }, { name: 'photos', maxCount: 500 }]), wrap(async (req, res) => {
     const written = [];
     try {
       const dry = req.body.dry === '1' || req.body.dry === 'true';
@@ -687,12 +708,12 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
       let sheet;
       const f = req.files?.file?.[0];
       if (f) {
-        const buf = f.buffer;
-        if (buf.subarray(0, 4).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0]))) throw new HttpError(400, 'This is an old .xls file. In Excel choose File > Save As > Excel Workbook (.xlsx), then import that.');
-        sheet = buf[0] === 0x50 && buf[1] === 0x4b ? readXlsx(buf) : readDelimited(buf.toString('utf8'));
+        sheet = readSheetBuffer(f.buffer);
+      } else if (typeof req.body.sheet_url === 'string' && req.body.sheet_url.trim()) {
+        sheet = readSheetBuffer(await fetchGoogleSheet(req.body.sheet_url.trim()));
       } else if (typeof req.body.text === 'string' && req.body.text.trim()) {
         sheet = readDelimited(req.body.text);
-      } else throw new HttpError(400, 'Choose an Excel / CSV file, or paste the table');
+      } else throw new HttpError(400, 'Choose an Excel / CSV file, paste a Google Sheets link, or paste the table');
       const { records, columns } = toRecords(sheet);
 
       // 2. Photos chosen alongside: matched by the Photo column, else SKU, else barcode.
@@ -749,7 +770,7 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
         photos: results.filter((x) => x.status === 'new' && (x.photoFile || (x.imageBuf && imageExt(x.imageBuf)))).length,
         columns,
       };
-      const strip = (x) => ({ row: x.row, name: x.name, size: x.size, color: x.color, quantity: x.quantity, price: x.price, photo: x.photo, status: x.status, message: x.message });
+      const strip = (x) => ({ row: x.row, name: x.name, size: x.size, color: x.color, quantity: x.quantity, price: x.price, ...(req.user.role === 'admin' ? { cost: x.item?.cost == null ? '' : toMajor(x.item.cost) } : {}), photo: x.photo, status: x.status, message: x.message });
       if (dry) return res.json({ summary, rows: results.map(strip) });
 
       // 4. Save: photos to disk first, then all rows in one transaction (all or nothing).
@@ -784,7 +805,7 @@ export function buildApp({ db, photos, config, fetchFn = fetch, beforeRestore, m
     } finally {
       for (const n of written) removePhoto(n);
     }
-  });
+  }));
 
   app.use('/api', stock);
   app.use('/api/store', storeRouter({ db, audit, getItem }));

@@ -174,7 +174,7 @@ const ALIASES = {
   NPR: ['pricenpr', 'npr', 'price', 'pricers', 'rs', 'sellingprice', 'mrp', 'nprprice'],
   USD: ['priceusd', 'usd', 'usdprice'],
   INR: ['priceinr', 'inr', 'inrprice'],
-  cost: ['cost', 'costprice', 'costnpr', 'buyprice', 'buyingprice', 'purchaseprice'],
+  cost: ['cost', 'costprice', 'costnpr', 'costrs', 'nprcost', 'unitcost', 'costeach', 'buyprice', 'buyingprice', 'buyingcost', 'purchaseprice', 'purchasecost', 'whatwepaid', 'paid'],
   sku: ['sku', 'code', 'itemcode', 'productcode', 'stylecode'],
   barcode: ['barcode', 'ean', 'upc', 'gtin'],
   reorder_level: ['lowstocklevel', 'reorderlevel', 'lowstock', 'minstock', 'reorderat'],
